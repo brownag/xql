@@ -1,0 +1,81 @@
+dbi_fixture <- function() {
+  skip_if_no_xql()
+  dataset <- reticulate::py_eval(
+    r"(
+__import__('xarray').Dataset(
+    {
+        'v': ('i', [2, 4, 6, 8, 10]),
+        'group': ('i', ['a', 'a', 'b', 'a', 'b']),
+        'odd"name': ('i', [1, 2, 3, 4, 5]),
+    },
+    coords={'i': [0, 1, 2, 3, 4]},
+)
+)",
+    convert = FALSE
+  )
+  conn <- xql_connect()
+  xql_register(conn, "toy table", dataset)
+  conn
+}
+
+test_that("DBI fetches preserve cursor position and column types", {
+  conn <- dbi_fixture()
+  on.exit(DBI::dbDisconnect(conn))
+  res <- DBI::dbSendQuery(conn, 'SELECT v FROM "toy table" ORDER BY i')
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+
+  schema_only <- DBI::dbFetch(res, n = 0)
+  expect_named(schema_only, "v")
+  expect_equal(nrow(schema_only), 0L)
+  expect_false(DBI::dbHasCompleted(res))
+  first <- DBI::dbFetch(res, n = 2)
+  expect_equal(first$v, c(2, 4))
+  expect_identical(schema_only, first[0L, , drop = FALSE])
+  expect_identical(DBI::dbFetch(res, n = 0), schema_only)
+  expect_equal(DBI::dbFetch(res, n = 2)$v, c(6, 8))
+  expect_false(DBI::dbHasCompleted(res))
+  expect_equal(DBI::dbFetch(res)$v, 10)
+  expect_true(DBI::dbHasCompleted(res))
+  expect_identical(DBI::dbFetch(res, n = 5), schema_only)
+
+  empty <- DBI::dbSendQuery(conn, 'SELECT v FROM "toy table" WHERE FALSE')
+  on.exit(DBI::dbClearResult(empty), add = TRUE, after = FALSE)
+  expect_identical(DBI::dbFetch(empty, n = Inf), schema_only)
+  expect_true(DBI::dbHasCompleted(empty))
+})
+
+test_that("clear and disconnect invalidate query results", {
+  conn <- dbi_fixture()
+  statement <- 'SELECT v FROM "toy table"'
+  cleared <- DBI::dbSendQuery(conn, statement)
+  active <- DBI::dbSendQuery(conn, statement)
+  expect_true(DBI::dbIsValid(conn))
+  expect_true(DBI::dbIsValid(cleared))
+  expect_true(DBI::dbClearResult(cleared))
+  expect_false(DBI::dbIsValid(cleared))
+  expect_error(DBI::dbFetch(cleared), "Result is closed")
+  expect_true(DBI::dbIsValid(active))
+  expect_true(DBI::dbDisconnect(conn))
+  expect_false(DBI::dbIsValid(conn))
+  expect_false(DBI::dbIsValid(active))
+  expect_error(DBI::dbFetch(active), "Result is closed")
+  expect_error(DBI::dbSendQuery(conn, statement), "Connection is closed")
+  expect_true(DBI::dbClearResult(active))
+})
+
+test_that("dbplyr filters and groups a registered Dataset", {
+  conn <- dbi_fixture()
+  on.exit(DBI::dbDisconnect(conn))
+  tbl <- dplyr::tbl(conn, "toy table")
+  expect_s3_class(tbl, "tbl_xql_connection")
+  expect_true('odd"name' %in% colnames(tbl))
+  result <- tbl |>
+    dplyr::filter(`odd"name` >= 2) |>
+    dplyr::group_by(group) |>
+    dplyr::summarise(avg = mean(v, na.rm = TRUE)) |>
+    dplyr::arrange(group) |>
+    dplyr::collect()
+
+  expect_equal(result$group, c("a", "b"))
+  expect_equal(result$avg, c(6, 8))
+})

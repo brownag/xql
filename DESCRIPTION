@@ -2,14 +2,20 @@ Package: xql
 Title: Query Multidimensional Arrays with 'xarray-sql'
 Version: 0.0.0.9000
 Authors@R:
-    person("Andrew", "Brown", , "brown.andrewg@gmail.com", role = c("aut", "cre"))
+    person("Andrew", "Brown", , "brown.andrewg@gmail.com", role = c("aut", "cre"),
+           comment = c(ORCID = "0000-0002-4565-533X"))
 Description: An experimental R interface to 'xarray-sql' for querying
     labeled multidimensional arrays with SQL.
 License: Apache License (>= 2)
 Encoding: UTF-8
+Imports:
+    DBI,
+    dbplyr,
+    methods,
+    reticulate
 Suggests:
+    dplyr,
     pkgload,
-    reticulate,
     testthat (>= 3.2.0)
 Config/testthat/edition: 3
 Roxygen: list(markdown = TRUE)
