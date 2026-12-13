@@ -2,6 +2,7 @@
 
 S3method(dbplyr_edition,xql_connection)
 export(xql_connect)
+export(xql_open)
 export(xql_register)
 import(DBI)
 importFrom(dbplyr,dbplyr_edition)
