@@ -1,3 +1,21 @@
+#' Materialize a lazy xql query as a stars grid
+#'
+#' Reconstructs a grid with xarray-sql and converts it to a `stars` object.
+#' The query must produce one numeric variable on a rectilinear grid with
+#' finite numeric dimension coordinates. Curvilinear grids are unsupported.
+#' The conversion preserves axis order and cell centers and does not infer a
+#' coordinate reference system or preserve general CF metadata.
+#'
+#' @param x A lazy xql table, such as a query built from [xql_open()].
+#' @return A `stars` object.
+#' @export
+xql_as_stars <- function(x) {
+  if (!inherits(x, "tbl_xql_connection")) {
+    stop("`x` must be a lazy xql table.", call. = FALSE)
+  }
+  xql_query_to_stars(x)
+}
+
 xql_query_to_stars <- function(x) {
   conn <- dbplyr::remote_con(x)
   sql <- as.character(dbplyr::remote_query(x))
