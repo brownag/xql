@@ -1,0 +1,14 @@
+man/.Rhistory
+docs/reference/*.pdf
+*.Rproj*
+.Rproj.user
+.Rhistory
+README_files
+docs
+inst/doc
+/doc/
+/Meta/
+.Rprofile
+renv
+*.Rproj*
+/planning/
