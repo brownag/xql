@@ -3,3 +3,5 @@
 ^planning$
 ^AGENTS\.md$
 ^LICENSE\.md$
+^\.git$
+^tools$
