@@ -39,8 +39,9 @@ xql_filter_bbox <- function(x, x_col, y_col, xlim, ylim) {
     }
   }
 
-  xlim <- bbox_sql_bounds(xlim)
-  ylim <- bbox_sql_bounds(ylim)
+  integer <- bbox_integer_axes(x, c(x_col, y_col))
+  xlim <- bbox_sql_bounds(xlim, integer[[1L]])
+  ylim <- bbox_sql_bounds(ylim, integer[[2L]])
   dplyr::filter(
     x,
     !!dplyr::sym(x_col) >= !!xlim[[1L]],
@@ -50,9 +51,30 @@ xql_filter_bbox <- function(x, x_col, y_col, xlim, ylim) {
   )
 }
 
-bbox_sql_bounds <- function(bounds) {
-  # Integral SQL literals let DataFusion compare integer coordinates without
-  # casting the column, which can prevent source chunk pruning.
+# Integer axes are identified from the Arrow schema of a zero-row query, so no
+# source values are read. Without nanoarrow, no axis is treated as integer.
+bbox_integer_axes <- function(x, cols) {
+  none <- rep(FALSE, length(cols))
+  if (!requireNamespace("nanoarrow", quietly = TRUE)) {
+    return(none)
+  }
+  probe <- utils::head(dplyr::select(x, dplyr::all_of(cols)), 0L)
+  stream <- xql_as_nanoarrow_array_stream(probe)
+  on.exit(nanoarrow::nanoarrow_pointer_release(stream))
+  schema <- nanoarrow::infer_nanoarrow_schema(stream)
+  formats <- vapply(schema$children[cols], function(child) child$format, "")
+  unname(formats %in% c("c", "C", "s", "S", "i", "I", "l", "L"))
+}
+
+bbox_sql_bounds <- function(bounds, integer = FALSE) {
+  # Integer SQL literals let DataFusion compare integer coordinates without
+  # casting the column, which can prevent source chunk pruning. Only integer
+  # axes are snapped inward (ceiling lower, floor upper); an interval without
+  # an integer yields contradictory bounds and so an empty result.
+  # ponytail: bounds beyond int32 are emitted unsnapped as doubles.
+  if (integer) {
+    bounds <- c(ceiling(bounds[[1L]]), floor(bounds[[2L]]))
+  }
   whole <- bounds == trunc(bounds) & abs(bounds) <= .Machine$integer.max
   literals <- as.list(bounds)
   literals[whole] <- as.list(as.integer(bounds[whole]))

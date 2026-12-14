@@ -53,3 +53,58 @@ test_that("inclusive bounding boxes select exact cells and prune value reads", {
     expect_equal(c(full = full_reads, bounded = bounded_reads), c(full = 4L, bounded = 1L))
   })
 })
+
+test_that("fractional bounds snap on integer axes and prune value reads", {
+  skip_if_no_xql()
+  with_pruning_fixture(function(grid, counter) {
+    original_sql <- as.character(dbplyr::sql_render(grid))
+    reads <- function(q) {
+      counter$reset()
+      dplyr::collect(dplyr::select(q, value))
+      counter$count()
+    }
+    xy <- function(q) {
+      r <- dplyr::collect(dplyr::arrange(q, x, y))
+      list(x = as.numeric(r$x), y = as.numeric(r$y), value = r$value)
+    }
+
+    bounded <- xql_filter_bbox(grid, "x", "y", c(0.5, 3.5), c(9.5, 20.5))
+    expect_s3_class(bounded, "tbl_xql_connection")
+    expect_identical(as.character(dbplyr::sql_render(grid)), original_sql)
+    expect_match(as.character(dbplyr::sql_render(bounded)), '"x" >= 1', fixed = TRUE)
+    expect_equal(xy(bounded), list(
+      x = rep(1:3, each = 2), y = rep(c(10, 20), 3),
+      value = as.vector(t(matrix(0:23, 8, 3, byrow = TRUE)[2:4, 1:2]))
+    ))
+    expect_equal(reads(grid), 4L)
+    expect_equal(reads(bounded), 2L)
+    counter$reset()
+    dplyr::collect(dplyr::select(bounded, value))
+    expect_equal(sort(counter$blocks()), c(0L, 2L))
+
+    expect_equal(reads(xql_filter_bbox(grid, "x", "y", c(0.5, 1.5), c(10, 30))), 1L)
+    negative <- xql_filter_bbox(grid, "x", "y", c(-1.5, 0.5), c(9.5, 30.5))
+    expect_equal(xy(negative)$x, c(0, 0, 0))
+    expect_equal(reads(negative), 1L)
+
+    empty <- xql_filter_bbox(grid, "x", "y", c(2.2, 2.8), c(10, 30))
+    expect_s3_class(empty, "tbl_xql_connection")
+    rows <- dplyr::collect(empty)
+    expect_equal(nrow(rows), 0L)
+    expect_true(all(c("x", "y", "value") %in% names(rows)))
+  })
+})
+
+test_that("fractional bounds stay inclusive on floating axes", {
+  skip_if_no_xql()
+  with_pruning_fixture(function(grid, counter) {
+    grid <- dplyr::collapse(dplyr::mutate(grid, xf = x * 0.5))
+    bounded <- xql_filter_bbox(grid, "xf", "y", c(0.25, 1.25), c(10, 20))
+    rows <- dplyr::collect(dplyr::arrange(bounded, xf, y))
+    expect_equal(as.numeric(rows$xf), c(0.5, 0.5, 1, 1))
+    mixed <- xql_filter_bbox(grid, "x", "xf", c(0.5, 3.5), c(0.25, 1.25))
+    rows <- dplyr::collect(dplyr::arrange(mixed, x, y))
+    expect_equal(unique(as.numeric(rows$x)), c(1, 2))
+    expect_equal(unique(as.numeric(rows$xf)), c(0.5, 1))
+  })
+})
