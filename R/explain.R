@@ -9,11 +9,6 @@
 #' @return A data frame of DataFusion plan rows.
 #' @export
 xql_explain <- function(x) {
-  if (!inherits(x, "tbl_xql_connection")) {
-    stop("`x` must be a lazy xql table.", call. = FALSE)
-  }
-
-  conn <- dbplyr::remote_con(x)
-  sql <- as.character(dbplyr::sql_render(x))
-  DBI::dbGetQuery(conn, paste("EXPLAIN", sql))
+  sql <- xql_query_sql(x)
+  DBI::dbGetQuery(dbplyr::remote_con(x), paste("EXPLAIN", sql))
 }

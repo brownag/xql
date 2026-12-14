@@ -50,11 +50,8 @@ xql_filter_spatial <- function(x, x_col, y_col, polygon) {
                              as.numeric(bounds[c("xmin", "xmax")]),
                              as.numeric(bounds[c("ymin", "ymax")]))
   axes <- c(x_col, y_col)
-  conn <- dbplyr::remote_con(bounded)
-  result <- DBI::dbSendQuery(conn, as.character(dbplyr::remote_query(bounded)))
-  on.exit(DBI::dbClearResult(result))
   # Inherited chunking can fail during coordinate discovery on filtered grids.
-  ds <- result@state$query$to_dataset(chunks = NULL)
+  ds <- xql_query_dataframe(bounded)$to_dataset(chunks = NULL)
   py <- reticulate::import_builtins(convert = FALSE)
   sizes <- reticulate::py_to_r(py$dict(ds$sizes))
   if (!all(axes %in% names(sizes))) {

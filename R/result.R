@@ -3,11 +3,8 @@ setClass("xql_result", contains = "DBIResult",
 
 setMethod("dbSendQuery", c("xql_connection", "character"),
           function(conn, statement, ...) {
-  if (!dbIsValid(conn)) {
-    stop("Connection is closed.", call. = FALSE)
-  }
   state <- new.env(parent = emptyenv())
-  state$query <- conn@state$context$sql(statement)
+  state$query <- xql_context_sql(conn, statement)
   state$done <- FALSE
   # Pulled batches not yet returned; `offset` rows of the first are consumed.
   state$batches <- list()
