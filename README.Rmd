@@ -23,9 +23,10 @@ python3.12 -m venv /abs/path/xql-venv
 ```
 
 The pins are the tested set: Python 3.12.12, xarray-sql 0.8.0, DataFusion
-55.0.0, PyArrow 26.0.1, xarray 2025.7.0, NumPy 2.3.1, pandas 2.3.0, netCDF4
-1.7.2, and Dask 2025.5.1. Unpinned latest releases (for example pandas 3 and
-xarray 2026.12) pass the smoke script but fail the live tests, so keep the pins.
+55.0.0, PyArrow 26.0.1, xarray 2026.12.0, NumPy 2.5.5, pandas 3.1.2, netCDF4
+1.7.5.1.post1, and Dask 2026.11.0. The previous set (pandas 2.3.0, xarray
+2025.7.0, NumPy 2.3.1, Dask 2025.5.1, and netCDF4 1.7.2, with the same
+xarray-sql, DataFusion, and PyArrow versions) is also verified.
 
 Install the R package into a library and point reticulate at the interpreter
 with an absolute path before starting R:
