@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Local gate: offline suite, live suite on two Python stacks, live R CMD check.
+# Local gate: offline suite, live suite, and live R CMD check on one Python stack.
 set -euo pipefail
-: "${XQL_PYTHON_CURRENT:?set XQL_PYTHON_CURRENT to the current-stack interpreter}"
-: "${XQL_PYTHON_PREVIOUS:?set XQL_PYTHON_PREVIOUS to the previous-stack interpreter}"
+: "${XQL_PYTHON:?set XQL_PYTHON to the Python interpreter to test against}"
 cd "$(dirname "$0")/.."
 mkdir -p /tmp/opencode
 tmp=$(mktemp -d /tmp/opencode/xql-check.XXXXXX)
@@ -30,13 +29,10 @@ step() { # name, command...
 }
 
 step "offline tests" env -u XQL_RUN_PYTHON_TESTS -u RETICULATE_PYTHON bash -c "$(declare -f run_tests); run_tests FALSE"
-for which in CURRENT PREVIOUS; do
-  var=XQL_PYTHON_$which
-  step "live tests ($which)" env XQL_RUN_PYTHON_TESTS=true RETICULATE_PYTHON="${!var}" \
-    bash -c "$(declare -f run_tests); run_tests TRUE"
-done
+step "live tests" env XQL_RUN_PYTHON_TESTS=true RETICULATE_PYTHON="$XQL_PYTHON" \
+  bash -c "$(declare -f run_tests); run_tests TRUE"
 
 root=$PWD
 step "build" bash -c "cd '$tmp' && R CMD build '$root' >build.log 2>&1 && ls *.tar.gz"
-step "R CMD check" bash -c "cd '$tmp' && XQL_RUN_PYTHON_TESTS=true RETICULATE_PYTHON='$XQL_PYTHON_CURRENT' \\
+step "R CMD check" bash -c "cd '$tmp' && XQL_RUN_PYTHON_TESTS=true RETICULATE_PYTHON='$XQL_PYTHON' \\
   R CMD check --no-manual *.tar.gz >check.log 2>&1; grep '^Status: OK' check.log"

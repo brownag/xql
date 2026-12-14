@@ -12,6 +12,15 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - stack: current
+            requirements: requirements-python.txt
+          - stack: previous
+            requirements: ci/requirements-python-previous.txt
+    name: check (${{ matrix.stack }} Python stack)
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
@@ -38,15 +47,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Python environments
+      - name: Python environment
         run: |
-          python -m venv "$RUNNER_TEMP/py-current"
-          "$RUNNER_TEMP/py-current/bin/pip" install -r requirements-python.txt
-          python -m venv "$RUNNER_TEMP/py-previous"
-          "$RUNNER_TEMP/py-previous/bin/pip" install -r tools/requirements-python-previous.txt
+          python -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install -r ${{ matrix.requirements }}
 
-      - name: Dual-stack check
+      - name: Check
         env:
-          XQL_PYTHON_CURRENT: ${{ runner.temp }}/py-current/bin/python
-          XQL_PYTHON_PREVIOUS: ${{ runner.temp }}/py-previous/bin/python
+          XQL_PYTHON: ${{ runner.temp }}/py/bin/python
         run: bash tools/check.sh

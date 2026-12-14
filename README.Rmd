@@ -120,8 +120,8 @@ XQL_RUN_PYTHON_TESTS=true Rscript --vanilla -e 'devtools::test(stop_on_failure =
 
 ## Checking
 
-`tools/check.sh` runs the offline tests, the live tests on two Python stacks,
-and a live `R CMD check` of the built package. Set `XQL_PYTHON_CURRENT` and
-`XQL_PYTHON_PREVIOUS` to interpreters from environments built with
-`requirements-python.txt` and `tools/requirements-python-previous.txt`.
-It fails on any test failure, live skip, or check status other than OK.
+`tools/check.sh` runs the offline tests, the live tests, and a live `R CMD
+check` of the built package against one Python environment. Set `XQL_PYTHON`
+to its interpreter. CI runs it once per environment: `requirements-python.txt`
+(current) and `ci/requirements-python-previous.txt` (previous). It fails on any
+test failure, live skip, or check status other than OK.
