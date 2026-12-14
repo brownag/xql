@@ -190,6 +190,8 @@ test_that("a failed probe-ahead pull still returns the fetched rows", {
   })
   first <- DBI::dbFetch(res, n = 3)
   expect_equal(nrow(first), 3L)
+  expect_false(DBI::dbHasCompleted(res))
+  expect_error(DBI::dbFetch(res, n = -1), "pull failed")
   rest <- DBI::dbFetch(res, n = -1)
   expect_equal(sort(c(first$v, rest$v)), 0:11 + 0)
 })

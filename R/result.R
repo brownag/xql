@@ -49,6 +49,12 @@ setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
   # Each batch is stored as soon as it is pulled, so an error in a later pull
   # loses no rows.
   have <- sum(vapply(state$batches, nrow, 0L)) - state$offset
+  if (!state$done && have < limit && !is.null(state$error)) {
+    # Report a failed probe from the previous fetch once, before pulling again.
+    error <- state$error
+    state$error <- NULL
+    stop(error)
+  }
   while (!state$done && have < limit) {
     have <- have + xql_pull_batch(state)
   }
@@ -75,13 +81,12 @@ setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
   rownames(rows) <- NULL
   # Probe one batch ahead so completion is known right after the last row.
   # The rows above are already consumed, so a failed probe must not discard
-  # them; the stream is not marked done, so the next fetch pulls again and
-  # reports the error then.
+  # them. The error is kept and raised by the next fetch that needs a pull.
   tryCatch(
     while (!state$done && length(state$batches) == 0L) {
       xql_pull_batch(state)
     },
-    error = function(e) NULL
+    error = function(e) state$error <- e
   )
   rows
 })
