@@ -13,7 +13,7 @@ xql_open(conn, path, name = NULL)
 
 \item{name}{Table name; must not contain \code{.}. Defaults to the filename
 without its final extension, with each character outside \verb{[A-Za-z0-9_]}
-replaced by \verb{_}.}
+replaced by \verb{_}, then lowercased.}
 }
 \value{
 A lazy dbplyr table.

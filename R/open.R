@@ -8,7 +8,7 @@
 #' @param path Path to a local NetCDF file.
 #' @param name Table name; must not contain `.`. Defaults to the filename
 #'   without its final extension, with each character outside `[A-Za-z0-9_]`
-#'   replaced by `_`.
+#'   replaced by `_`, then lowercased.
 #' @return A lazy dbplyr table.
 #' @export
 xql_open <- function(conn, path, name = NULL) {
@@ -20,7 +20,7 @@ xql_open <- function(conn, path, name = NULL) {
     stop("`path` must point to an existing local NetCDF file.", call. = FALSE)
   }
   if (is.null(name)) {
-    name <- gsub("[^A-Za-z0-9_]", "_", tools::file_path_sans_ext(basename(path)))
+    name <- tolower(gsub("[^A-Za-z0-9_]", "_", tools::file_path_sans_ext(basename(path))))
   } else if (is.character(name) && length(name) == 1L && !is.na(name) &&
              grepl(".", name, fixed = TRUE)) {
     stop("`name` must not contain `.`; choose a name without dots.", call. = FALSE)

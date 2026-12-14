@@ -2,7 +2,7 @@ test_that("a local NetCDF file remains queryable after opening", {
   skip_if_no_xql()
   dir <- file.path(tempdir(), "xql-netcdf-name")
   dir.create(dir, showWarnings = FALSE)
-  path <- file.path(dir, "xql.netcdf.abc.nc")
+  path <- file.path(dir, "Xql.NetCDF.abc.nc")
   on.exit(unlink(dir, recursive = TRUE))
   dataset <- reticulate::py_eval(
     "__import__('xarray').Dataset({'v': ('i', [11, 7, 18])}, coords={'i': [3, 1, 2]})",
