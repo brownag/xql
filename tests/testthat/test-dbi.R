@@ -174,6 +174,26 @@ test_that("a failed pull loses no rows on retry", {
   expect_equal(sort(DBI::dbFetch(res, n = -1)$v), 0:11 + 0)
 })
 
+test_that("a failed probe-ahead pull still returns the fetched rows", {
+  conn <- chunked_fixture()
+  on.exit(DBI::dbDisconnect(conn))
+  # Unordered, so each 3-row chunk arrives as its own batch.
+  res <- DBI::dbSendQuery(conn, "SELECT v FROM chunked")
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+
+  pull <- xql_pull_batch
+  calls <- 0L
+  local_mocked_bindings(xql_pull_batch = function(state) {
+    calls <<- calls + 1L
+    if (calls == 2L) stop("pull failed")
+    pull(state)
+  })
+  first <- DBI::dbFetch(res, n = 3)
+  expect_equal(nrow(first), 3L)
+  rest <- DBI::dbFetch(res, n = -1)
+  expect_equal(sort(c(first$v, rest$v)), 0:11 + 0)
+})
+
 test_that("fetching a prefix reads fewer chunks than a full fetch", {
   skip_if_no_xql()
   with_pruning_fixture(function(grid, counter) {

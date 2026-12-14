@@ -77,9 +77,15 @@ setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
   rows <- do.call(rbind, pieces)
   rownames(rows) <- NULL
   # Probe one batch ahead so completion is known right after the last row.
-  while (!state$done && length(state$batches) == 0L) {
-    xql_pull_batch(state)
-  }
+  # The rows above are already consumed, so a failed probe must not discard
+  # them; the stream is not marked done, so the next fetch pulls again and
+  # reports the error then.
+  tryCatch(
+    while (!state$done && length(state$batches) == 0L) {
+      xql_pull_batch(state)
+    },
+    error = function(e) NULL
+  )
   rows
 })
 
