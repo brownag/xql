@@ -80,11 +80,12 @@ test_that("dbplyr filters and groups a registered Dataset", {
   expect_equal(result$avg, c(6, 8))
 })
 
-test_that("registration rejects dotted names before DataFusion splits them", {
+test_that("registration rejects names DataFusion cannot look up", {
   conn <- dbi_fixture()
   on.exit(DBI::dbDisconnect(conn))
   dataset <- reticulate::py_eval(
     "__import__('xarray').Dataset({'v': ('i', [1])})", convert = FALSE
   )
   expect_error(xql_register(conn, "xql.netcdf.abc", dataset), "without dots")
+  expect_error(xql_register(conn, "Abc", dataset), "must be lowercase")
 })

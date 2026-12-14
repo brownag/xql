@@ -37,7 +37,7 @@ setMethod("dbDisconnect", "xql_connection", function(conn, ...) {
 #' table per dimension group.
 #'
 #' @param conn A connection from [xql_connect()].
-#' @param name A single table or schema name without `.`.
+#' @param name A single lowercase table or schema name without `.`.
 #' @param dataset An existing Python `xarray.Dataset`.
 #' @return `conn`, invisibly.
 #' @export
@@ -51,6 +51,11 @@ xql_register <- function(conn, name, dataset) {
   # DataFusion resolves dots as catalog and schema separators.
   if (grepl(".", name, fixed = TRUE)) {
     stop("`name` must not contain `.`; choose a name without dots.", call. = FALSE)
+  }
+  # Registration folds names to lowercase, so quoted mixed-case lookups miss.
+  if (name != tolower(name)) {
+    stop("`name` must be lowercase; DataFusion folds registered names to lowercase.",
+         call. = FALSE)
   }
   conn@state$context$from_dataset(name, dataset)
   invisible(conn)

@@ -9,7 +9,7 @@ xql_register(conn, name, dataset)
 \arguments{
 \item{conn}{A connection from \code{\link[=xql_connect]{xql_connect()}}.}
 
-\item{name}{A single table or schema name without \code{.}.}
+\item{name}{A single lowercase table or schema name without \code{.}.}
 
 \item{dataset}{An existing Python \code{xarray.Dataset}.}
 }
