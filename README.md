@@ -6,7 +6,7 @@ against labeled arrays and materialize the results in R.
 ## Setup
 
 Install the R package from this checkout with `R CMD INSTALL .`. The example
-uses the optional R packages `dplyr`, `arrow`, `nanoarrow`, and `stars`.
+uses the optional R packages `dplyr`, `arrow`, `nanoarrow`, `sf`, and `stars`.
 
 Prepare a Python environment separately and set `RETICULATE_PYTHON` to the
 absolute path to its `bin/python` before starting R. The tested environment used
