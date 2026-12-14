@@ -40,6 +40,9 @@ Optional packages enable more features: `arrow` (Arrow tables), `stars`
 
 ### 2. Set up Python
 
+`py_require()` needs reticulate 1.41.0 or later, which `pak` installs with
+`xql`.
+
 `xql` uses [reticulate](https://rstudio.github.io/reticulate/) to run Python.
 Declare the Python packages it needs at the start of each session, before
 connecting:
@@ -67,12 +70,14 @@ and
 ```{r}
 library(xql)
 conn <- xql_connect()
-reticulate::py_module_available("xarray_sql")
+all(vapply(c("xarray_sql", "netCDF4", "dask"), reticulate::py_module_available, NA))
 ```
 
+This should print `TRUE`. If it prints `FALSE`, reticulate chose another
+Python; see [Troubleshooting](#troubleshooting).
+
 Loading `xql` does not start Python; `xql_connect()` does. The quick start
-below reuses this connection. If it fails, see
-[Troubleshooting](#troubleshooting).
+below reuses this connection.
 
 ## Quick start
 

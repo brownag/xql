@@ -13,7 +13,7 @@ Imports:
     dbplyr,
     methods,
     nanoarrow,
-    reticulate
+    reticulate (>= 1.41.0)
 Suggests:
     arrow,
     dplyr,
