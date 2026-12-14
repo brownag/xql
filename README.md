@@ -102,6 +102,15 @@ centers. It does not reproject geometry or handle polygons crossing a
 coordinate seam. Engine-side polygon masking is a follow-up because the
 pinned engine lacks the spatial predicates.
 
+To filter by a longitude interval that crosses a seam, give an explicit
+native domain. A lower bound above the upper bound wraps, selecting
+`[lower, domain max]` and `[domain min, upper]` inclusively, without
+normalizing or reprojecting coordinates:
+
+``` r
+xql_filter_longitude_bbox(query, "x", "y", c(130, 110), c(10, 20), c(100, 140))
+```
+
 Package tests run offline by default. To run the Python integration
 tests, use the environment above from the package root:
 
