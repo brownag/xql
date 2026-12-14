@@ -46,10 +46,15 @@ setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
   }
 
   limit <- if (n == -1) Inf else n
-  while (!state$done && (is.null(state$buffer) || nrow(state$buffer) < limit)) {
-    xql_pull_batch(state)
+  # Collect batches and bind once, so draining stays linear in the row count.
+  batches <- list(state$buffer)
+  have <- NROW(state$buffer)
+  while (!state$done && have < limit) {
+    batch <- xql_pull_batch(state)
+    batches[[length(batches) + 1L]] <- batch
+    have <- have + NROW(batch)
   }
-  rows <- state$buffer
+  rows <- do.call(rbind, batches)
   if (is.null(rows)) {
     return(empty())
   }
@@ -61,7 +66,7 @@ setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
   rownames(rows) <- NULL
   # Probe one batch ahead so completion is known right after the last row.
   while (!state$done && is.null(state$buffer)) {
-    xql_pull_batch(state)
+    state$buffer <- xql_pull_batch(state)
   }
   rows
 })
@@ -74,13 +79,10 @@ xql_pull_batch <- function(state) {
   if (is.null(batch)) {
     xql_close_stream(state)
     state$done <- TRUE
-    return(invisible())
+    return(NULL)
   }
   rows <- nanoarrow::convert_array(batch)
-  if (nrow(rows) > 0L) {
-    state$buffer <- rbind(state$buffer, rows)
-  }
-  invisible()
+  if (nrow(rows) > 0L) rows
 }
 
 xql_close_stream <- function(state) {

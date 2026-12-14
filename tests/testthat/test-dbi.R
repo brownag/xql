@@ -160,8 +160,7 @@ test_that("fetching a prefix reads fewer chunks than a full fetch", {
   skip_if_no_xql()
   with_pruning_fixture(function(grid, counter) {
     conn <- dbplyr::remote_con(grid)
-    statement <- 'SELECT "value" FROM pruning_grid ORDER BY "x"'
-    run <- function(n) {
+    run <- function(n, statement = 'SELECT "value" FROM pruning_grid') {
       counter$reset()
       res <- DBI::dbSendQuery(conn, statement)
       on.exit(DBI::dbClearResult(res))
@@ -170,9 +169,15 @@ test_that("fetching a prefix reads fewer chunks than a full fetch", {
     }
     small <- run(2)
     full <- run(-1)
-    expect_equal(small$rows$value, c(0, 1))
+    expect_equal(nrow(small$rows), 2L)
+    expect_true(all(small$rows$value %in% full$rows$value))
     expect_equal(nrow(full$rows), 24L)
-    expect_equal(full$rows$value, sort(full$rows$value))
-    message("bounded fetch reads: small=", small$reads, " full=", full$reads)
+    expect_lt(small$reads, full$reads)
+
+    # A sort must see every row first, so an ordered prefix reads all chunks.
+    ordered <- 'SELECT "value" FROM pruning_grid ORDER BY "x"'
+    small <- run(2, ordered)
+    expect_equal(small$rows$value, c(0, 1))
+    expect_equal(small$reads, full$reads)
   })
 })
