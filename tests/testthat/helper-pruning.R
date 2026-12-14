@@ -1,14 +1,14 @@
-with_pruning_fixture <- function(run) {
+with_pruning_fixture <- function(run, x_offset = 0) {
   fixture <- reticulate::py_run_string(
-    r"(
-def pruning_fixture():
+    gsub("X_OFFSET", format(x_offset, scientific = FALSE), r"(
+def pruning_fixture(x_offset):
     import numpy as np
     import xarray as xr
     from xarray_sql import sql
 
     dataset = xr.Dataset(
         {"value": (("x", "y"), np.arange(24.0).reshape(8, 3))},
-        coords={"x": np.arange(8), "y": [10, 20, 30]},
+        coords={"x": np.arange(8) + x_offset, "y": [10, 20, 30]},
     ).chunk({"x": 2, "y": 3})
     reads = []
     original = sql.read_xarray_table
@@ -28,8 +28,8 @@ def pruning_fixture():
 
     return dataset, install, restore, reads.clear, lambda: len(reads), reads.copy
 
-dataset, install, restore, reset, count, blocks = pruning_fixture()
-)",
+dataset, install, restore, reset, count, blocks = pruning_fixture(X_OFFSET)
+)"),
     local = TRUE, convert = FALSE
   )
   conn <- xql_connect()

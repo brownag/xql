@@ -26,12 +26,8 @@ xql_filter_bbox <- function(x, x_col, y_col, xlim, ylim) {
 }
 
 # Integer axes are identified from the Arrow schema of a zero-row query, so no
-# source values are read. Without nanoarrow, no axis is treated as integer.
+# source values are read.
 bbox_integer_axes <- function(x, cols) {
-  none <- rep(FALSE, length(cols))
-  if (!requireNamespace("nanoarrow", quietly = TRUE)) {
-    return(none)
-  }
   probe <- utils::head(dplyr::select(x, dplyr::all_of(cols)), 0L)
   stream <- xql_as_nanoarrow_array_stream(probe)
   on.exit(nanoarrow::nanoarrow_pointer_release(stream))
@@ -45,13 +41,21 @@ bbox_sql_bounds <- function(bounds, integer = FALSE) {
   # casting the column, which can prevent source chunk pruning. Only integer
   # axes are snapped inward (ceiling lower, floor upper); an interval without
   # an integer yields contradictory bounds and so an empty result.
-  # ponytail: bounds beyond int32 are emitted unsnapped as doubles.
+  # ponytail: integer-axis bounds beyond 2^53 are emitted unsnapped as doubles.
   if (integer) {
     bounds <- c(ceiling(bounds[[1L]]), floor(bounds[[2L]]))
   }
-  whole <- bounds == trunc(bounds) & abs(bounds) <= .Machine$integer.max
+  whole <- bounds == trunc(bounds)
   literals <- as.list(bounds)
-  literals[whole] <- as.list(as.integer(bounds[whole]))
+  if (integer) {
+    exact <- whole & abs(bounds) <= 2^53
+    literals[exact] <- lapply(bounds[exact], function(b) {
+      dbplyr::sql(format(b, scientific = FALSE))
+    })
+  } else {
+    small <- whole & abs(bounds) <= .Machine$integer.max
+    literals[small] <- as.list(as.integer(bounds[small]))
+  }
   literals
 }
 
