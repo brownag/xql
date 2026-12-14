@@ -117,6 +117,3 @@ tests, use the environment above from the package root:
 ``` sh
 XQL_RUN_PYTHON_TESTS=true Rscript --vanilla -e 'devtools::test(stop_on_failure = TRUE)'
 ```
-
-With the pinned environment the live suite reports 152 passed and no
-skips.
