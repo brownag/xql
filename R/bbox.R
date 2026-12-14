@@ -11,33 +11,7 @@
 #' @return A filtered lazy xql table.
 #' @export
 xql_filter_bbox <- function(x, x_col, y_col, xlim, ylim) {
-  if (!inherits(x, "tbl_xql_connection")) {
-    stop("`x` must be a lazy xql table.", call. = FALSE)
-  }
-  if (!requireNamespace("dplyr", quietly = TRUE)) {
-    stop("Package 'dplyr' is required.", call. = FALSE)
-  }
-
-  columns <- dplyr::tbl_vars(x)
-  for (arg in c("x_col", "y_col")) {
-    column <- get(arg, inherits = FALSE)
-    if (!is.character(column) || length(column) != 1L ||
-        is.na(column) || !nzchar(column) || !column %in% columns) {
-      stop("`", arg, "` must name a column in `x`.", call. = FALSE)
-    }
-  }
-  if (x_col == y_col) {
-    stop("`x_col` and `y_col` must name distinct columns.", call. = FALSE)
-  }
-
-  for (arg in c("xlim", "ylim")) {
-    bounds <- get(arg, inherits = FALSE)
-    if (!is.vector(bounds, mode = "numeric") || length(bounds) != 2L ||
-        !all(is.finite(bounds)) || bounds[[1L]] > bounds[[2L]]) {
-      stop("`", arg, "` must contain finite numeric bounds in lower-to-upper order.",
-           call. = FALSE)
-    }
-  }
+  bbox_validate(x, x_col, y_col, xlim, ylim)
 
   integer <- bbox_integer_axes(x, c(x_col, y_col))
   xlim <- bbox_sql_bounds(xlim, integer[[1L]])
@@ -79,4 +53,35 @@ bbox_sql_bounds <- function(bounds, integer = FALSE) {
   literals <- as.list(bounds)
   literals[whole] <- as.list(as.integer(bounds[whole]))
   literals
+}
+
+bbox_validate <- function(x, x_col, y_col, xlim, ylim) {
+  if (!inherits(x, "tbl_xql_connection")) {
+    stop("`x` must be a lazy xql table.", call. = FALSE)
+  }
+  if (!requireNamespace("dplyr", quietly = TRUE)) {
+    stop("Package 'dplyr' is required.", call. = FALSE)
+  }
+
+  columns <- dplyr::tbl_vars(x)
+  for (arg in c("x_col", "y_col")) {
+    column <- get(arg, inherits = FALSE)
+    if (!is.character(column) || length(column) != 1L ||
+        is.na(column) || !nzchar(column) || !column %in% columns) {
+      stop("`", arg, "` must name a column in `x`.", call. = FALSE)
+    }
+  }
+  if (x_col == y_col) {
+    stop("`x_col` and `y_col` must name distinct columns.", call. = FALSE)
+  }
+
+  for (arg in c("xlim", "ylim")) {
+    bounds <- get(arg, inherits = FALSE)
+    if (!is.vector(bounds, mode = "numeric") || length(bounds) != 2L ||
+        !all(is.finite(bounds)) || bounds[[1L]] > bounds[[2L]]) {
+      stop("`", arg, "` must contain finite numeric bounds in lower-to-upper order.",
+           call. = FALSE)
+    }
+  }
+  invisible()
 }

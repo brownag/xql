@@ -35,8 +35,8 @@ xql_filter_longitude_bbox <- function(x, lon_col, lat_col, lonlim, latlim, domai
   if (!wrapped) {
     return(xql_filter_bbox(x, lon_col, lat_col, lonlim, latlim))
   }
-  # Validates columns and latlim; the placeholder interval is replaced below.
-  xql_filter_bbox(x, lon_col, lat_col, domain, latlim)
+  # The domain stands in for the wrapped longitude interval during validation.
+  bbox_validate(x, lon_col, lat_col, domain, latlim)
 
   integer <- bbox_integer_axes(x, c(lon_col, lat_col))
   lo <- bbox_sql_bounds(c(lonlim[[1L]], domain[[2L]]), integer[[1L]])
