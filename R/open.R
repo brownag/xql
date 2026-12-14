@@ -21,9 +21,6 @@ xql_open <- function(conn, path, name = NULL) {
   }
   if (is.null(name)) {
     name <- tolower(gsub("[^A-Za-z0-9_]", "_", tools::file_path_sans_ext(basename(path))))
-  } else if (is.character(name) && length(name) == 1L && !is.na(name) &&
-             grepl(".", name, fixed = TRUE)) {
-    stop("`name` must not contain `.`; choose a name without dots.", call. = FALSE)
   }
   if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name)) {
     stop("`name` must be a single nonempty string.", call. = FALSE)

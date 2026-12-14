@@ -37,7 +37,7 @@ setMethod("dbDisconnect", "xql_connection", function(conn, ...) {
 #' table per dimension group.
 #'
 #' @param conn A connection from [xql_connect()].
-#' @param name A single table or schema name.
+#' @param name A single table or schema name without `.`.
 #' @param dataset An existing Python `xarray.Dataset`.
 #' @return `conn`, invisibly.
 #' @export
@@ -47,6 +47,10 @@ xql_register <- function(conn, name, dataset) {
   }
   if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name)) {
     stop("`name` must be a single nonempty string.", call. = FALSE)
+  }
+  # DataFusion resolves dots as catalog and schema separators.
+  if (grepl(".", name, fixed = TRUE)) {
+    stop("`name` must not contain `.`; choose a name without dots.", call. = FALSE)
   }
   conn@state$context$from_dataset(name, dataset)
   invisible(conn)
