@@ -63,15 +63,18 @@ To reproduce the exact tested versions, build a virtual environment from
 it:
 
 ```sh
+curl -fsSLO https://raw.githubusercontent.com/brownag/xql/main/requirements-python.txt
 python3.12 -m venv ~/.venvs/xql
 ~/.venvs/xql/bin/python -m pip install -r requirements-python.txt
 ```
 
-Then, before starting R (or in `~/.Renviron`):
+Then, in the shell before starting R:
 
 ```sh
-RETICULATE_PYTHON=~/.venvs/xql/bin/python
+export RETICULATE_PYTHON=~/.venvs/xql/bin/python
 ```
+
+Or add `RETICULATE_PYTHON=~/.venvs/xql/bin/python` to `~/.Renviron`.
 
 Use a real `python3.12` binary, not a shim such as pyenv's or uv's, so the
 environment's interpreter path stays valid.
@@ -119,14 +122,13 @@ collect(query)
 #> 2 10 140 13
 #> 3 20 120 22
 #> 4 20 140 23
-
-DBI::dbDisconnect(conn)
-unlink(path)
 ```
 
 `xql_open()` returns a lazy `dplyr` table. Nothing is read until you call
 `collect()` or another function that materializes results. Keep the
-connection open and the file in place while you query it.
+connection open and the file in place while you query it. The
+examples below reuse `conn` and `grid`; when you are done, run
+`DBI::dbDisconnect(conn)` and `unlink(path)`.
 
 > **Tip:** compare integer coordinates with integer literals, as in
 > `x >= 120L`. With `x >= 120`, the engine converts the column to a double
@@ -157,8 +159,9 @@ DBI::dbGetQuery(conn, "SELECT y, AVG(v) AS mean_v FROM grid GROUP BY y")
 ```
 
 `DBI::dbSendQuery()` with `DBI::dbFetch(res, n)` reads large results in
-batches. Without an `ORDER BY`, the first batches read only the chunks they
-need.
+batches. For queries that can stream, such as filters and projections
+without an `ORDER BY` or aggregate, the first batches may read only the
+chunks they need; fetching also reads one batch ahead.
 
 ### Get results in other forms
 
