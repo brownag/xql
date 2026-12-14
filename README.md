@@ -62,9 +62,10 @@ To reproduce the exact tested versions, build a virtual environment from
 reticulate at it:
 
 ``` sh
-curl -fsSLO https://raw.githubusercontent.com/brownag/xql/main/requirements-python.txt
+req=$(mktemp)
+curl -fsSL -o "$req" https://raw.githubusercontent.com/brownag/xql/main/requirements-python.txt
 python3.12 -m venv ~/.venvs/xql
-~/.venvs/xql/bin/python -m pip install -r requirements-python.txt
+~/.venvs/xql/bin/python -m pip install -r "$req"
 ```
 
 Then, in the shell before starting R:
@@ -73,7 +74,9 @@ Then, in the shell before starting R:
 export RETICULATE_PYTHON=~/.venvs/xql/bin/python
 ```
 
-Or add `RETICULATE_PYTHON=~/.venvs/xql/bin/python` to `~/.Renviron`.
+Or add `RETICULATE_PYTHON=~/.venvs/xql/bin/python` to the project’s
+`.Renviron` if it has one, or to `~/.Renviron` otherwise. R reads only
+the first of these that exists.
 
 Use a real `python3.12` binary, not a shim such as pyenv’s or uv’s, so
 the environment’s interpreter path stays valid.
@@ -125,8 +128,8 @@ collect(query)
 
 `xql_open()` returns a lazy `dplyr` table. Nothing is read until you
 call `collect()` or another function that materializes results. Keep the
-connection open and the file in place while you query it. The
-examples below reuse `conn` and `grid`; when you are done, run
+connection open and the file in place while you query it. The examples
+below reuse `conn` and `grid`; when you are done, run
 `DBI::dbDisconnect(conn)` and `unlink(path)`.
 
 > **Tip:** compare integer coordinates with integer literals, as in
@@ -185,9 +188,10 @@ anything.
 # Rectangle: x between 110 and 140, y between 10 and 20
 xql_filter_bbox(query, "x", "y", xlim = c(110, 140), ylim = c(10, 20))
 
-# Longitude range that crosses the seam of a 0-360 grid
-# (for a grid with lon and lat columns)
-xql_filter_longitude_bbox(query, "lon", "lat",
+# Longitude range that crosses the seam of a 0-360 grid.
+# `global` stands for a table with lon and lat columns, such as a
+# global climate grid opened with xql_open().
+xql_filter_longitude_bbox(global, "lon", "lat",
   lonlim = c(350, 10), latlim = c(-10, 10), domain = c(0, 360)
 )
 
