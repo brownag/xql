@@ -17,7 +17,6 @@ Suggests:
     arrow,
     dplyr,
     nanoarrow,
-    pkgload,
     stars,
     testthat (>= 3.2.0)
 Config/testthat/edition: 3

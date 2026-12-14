@@ -1,13 +1,5 @@
 test_that("output methods register when their packages load after xql", {
-  load_xql <- if (pkgload::is_dev_package("xql")) {
-    path <- deparse1(getNamespaceInfo("xql", "path"))
-    paste0("pkgload::load_all(", path, ", export_all = FALSE, quiet = TRUE)")
-  } else {
-    "library(xql)"
-  }
-  libraries <- paste(deparse(.libPaths()), collapse = " ")
-  script <- paste0(
-    ".libPaths(", libraries, "); ", load_xql, "; ",
+  expect_xql_subprocess(paste0(
     "stopifnot(!any(c('arrow', 'nanoarrow', 'stars') %in% loadedNamespaces()), ",
     "!reticulate::py_available(initialize = FALSE)); ",
     "for (pkg in c('arrow', 'nanoarrow')) { ",
@@ -17,14 +9,7 @@ test_that("output methods register when their packages load after xql", {
     "stopifnot(identical(getS3method(generic, 'tbl_xql_connection', envir = ns), ",
     "getFromNamespace(paste0(generic, '.tbl_xql_connection'), 'xql'))) }; ",
     "stopifnot(!reticulate::py_available(initialize = FALSE))"
-  )
-  output <- suppressWarnings(system2(
-    file.path(R.home("bin"), "Rscript"),
-    c("--vanilla", "-e", shQuote(script)),
-    stdout = TRUE,
-    stderr = TRUE
   ))
-  expect_null(attr(output, "status"), info = paste(output, collapse = "\n"))
 })
 
 test_that("public output APIs materialize a lazy NetCDF query", {

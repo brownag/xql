@@ -1,22 +1,7 @@
 test_that("loading xql leaves Python uninitialized", {
-  load_xql <- if (pkgload::is_dev_package("xql")) {
-    path <- deparse1(getNamespaceInfo("xql", "path"))
-    paste0("pkgload::load_all(", path, ", quiet = TRUE)")
-  } else {
-    "library(xql)"
-  }
-  libraries <- paste(deparse(.libPaths()), collapse = " ")
-  script <- paste0(
-    ".libPaths(", libraries, "); ", load_xql, "; ",
+  expect_xql_subprocess(
     "stopifnot(!reticulate::py_available(initialize = FALSE))"
   )
-  output <- suppressWarnings(system2(
-    file.path(R.home("bin"), "Rscript"),
-    c("--vanilla", "-e", shQuote(script)),
-    stdout = TRUE,
-    stderr = TRUE
-  ))
-  expect_null(attr(output, "status"), info = paste(output, collapse = "\n"))
 })
 
 test_that("Python integration opt-in is checked before Python import", {
