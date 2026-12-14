@@ -11,7 +11,9 @@ xql_open(conn, path, name = NULL)
 
 \item{path}{Path to a local NetCDF file.}
 
-\item{name}{Table name. Defaults to the filename without its final extension.}
+\item{name}{Table name; must not contain \code{.}. Defaults to the filename
+without its final extension, with each character outside \verb{[A-Za-z0-9_]}
+replaced by \verb{_}.}
 }
 \value{
 A lazy dbplyr table.

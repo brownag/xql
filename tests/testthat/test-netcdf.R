@@ -1,7 +1,9 @@
 test_that("a local NetCDF file remains queryable after opening", {
   skip_if_no_xql()
-  path <- tempfile("xql.netcdf.", fileext = ".nc")
-  on.exit(unlink(path))
+  dir <- file.path(tempdir(), "xql-netcdf-name")
+  dir.create(dir, showWarnings = FALSE)
+  path <- file.path(dir, "xql.netcdf.abc.nc")
+  on.exit(unlink(dir, recursive = TRUE))
   dataset <- reticulate::py_eval(
     "__import__('xarray').Dataset({'v': ('i', [11, 7, 18])}, coords={'i': [3, 1, 2]})",
     convert = FALSE
@@ -14,10 +16,11 @@ test_that("a local NetCDF file remains queryable after opening", {
     xql_open(conn, paste0(path, ".missing")),
     "existing local NetCDF file"
   )
+  expect_error(xql_open(conn, path, name = "a.b"), "without dots")
   tbl <- xql_open(conn, path)
   expect_s3_class(tbl, "tbl_lazy")
   expect_s3_class(
-    dplyr::tbl(conn, tools::file_path_sans_ext(basename(path))),
+    dplyr::tbl(conn, "xql_netcdf_abc"),
     "tbl_lazy"
   )
   invisible(gc())
