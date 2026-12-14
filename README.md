@@ -56,6 +56,23 @@ finite numeric dimension coordinates. It preserves axis order and cell centers,
 rejects curvilinear grids, and does not infer a CRS or preserve general CF
 metadata.
 
+With the connection still open, use `xql_filter_spatial()` to mask a grid
+with a polygon in the grid's native XY coordinates:
+
+```r
+polygon <- sf::st_as_sfc("POLYGON ((120 10, 140 10, 120 20, 120 10))")
+xql_filter_spatial(query, "x", "y", polygon)
+```
+
+SQL first restricts the query to the polygon's bounding box. The bounded
+grid is then materialized as `stars` and `sf` tests cell centers in R using
+planar geometry. The mask includes boundary centers, including those on hole
+boundaries, and preserves the bounded axes and existing missing values. The
+function errors if the bounding box selects no cell centers. It does not
+reproject geometry or handle polygons crossing a coordinate seam. Engine-side
+polygon masking is a follow-up because the pinned engine lacks the spatial
+predicates.
+
 Package tests run offline by default. To enable the Python integration tests
 from the checkout, set `XQL_RUN_PYTHON_TESTS=true` and `RETICULATE_PYTHON`, then run
 `Rscript --vanilla -e 'devtools::test(stop_on_failure = TRUE)'`.
