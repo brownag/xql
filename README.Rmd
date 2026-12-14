@@ -3,6 +3,10 @@ title: "xql"
 output: github_document
 ---
 
+```{r, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", message = FALSE)
+```
+
 `xql` lets you query labeled multidimensional arrays (NetCDF files and
 [xarray](https://xarray.dev) Datasets) from R with `dplyr` verbs or SQL. It is
 an R interface to the Python package
@@ -23,7 +27,7 @@ only the part of a large array that you need.
 
 ### 1. Install the R package
 
-```{r, eval=FALSE}
+```{r, eval = FALSE}
 # install.packages("pak")
 pak::pak("brownag/xql")
 
@@ -36,70 +40,45 @@ Optional packages enable more features: `arrow` (Arrow tables), `stars`
 
 ### 2. Set up Python
 
-The simplest route lets [reticulate](https://rstudio.github.io/reticulate/)
-create and manage the Python environment for you, using
-[uv](https://docs.astral.sh/uv/). Run this at the start of each session,
-before connecting:
+`xql` uses [reticulate](https://rstudio.github.io/reticulate/) to run Python.
+Declare the Python packages it needs at the start of each session, before
+connecting:
 
-```{r, eval=FALSE}
+```{r}
 reticulate::py_require(
   c("xarray-sql==0.8.0", "netCDF4", "dask"),
   python_version = "3.12"
 )
 ```
 
-The first call downloads Python and the packages, which takes a minute or two.
-Later sessions reuse the cache. To make it permanent, put the call in your
-`~/.Rprofile` or the project's `.Rprofile`.
+reticulate then creates and caches a matching environment with
+[uv](https://docs.astral.sh/uv/). The first call takes a minute or two; later
+sessions reuse the cache. To make it permanent, put the call in your
+`.Rprofile`.
 
-If reticulate picks up a different Python instead (for example an existing
-`~/.virtualenvs/r-reticulate`), start R with `RETICULATE_PYTHON=managed` set,
-or see the alternative below.
-
-#### Alternative: a pinned virtual environment
-
-To reproduce the exact tested versions, build a virtual environment from
-[`requirements-python.txt`](requirements-python.txt) and point reticulate at
-it:
-
-```sh
-req=$(mktemp)
-curl -fsSL -o "$req" https://raw.githubusercontent.com/brownag/xql/main/requirements-python.txt
-python3.12 -m venv ~/.venvs/xql
-~/.venvs/xql/bin/python -m pip install -r "$req"
-```
-
-Then, in the shell before starting R:
-
-```sh
-export RETICULATE_PYTHON=~/.venvs/xql/bin/python
-```
-
-Or add `RETICULATE_PYTHON=~/.venvs/xql/bin/python` to the project's
-`.Renviron` if it has one, or to `~/.Renviron` otherwise. R reads only the
-first of these that exists.
-
-Use a real `python3.12` binary, not a shim such as pyenv's or uv's, so the
-environment's interpreter path stays valid.
+For other setups, such as an existing virtual environment or conda, see
+reticulate's guides to
+[Python version configuration](https://rstudio.github.io/reticulate/articles/versions.html)
+and
+[installing Python packages](https://rstudio.github.io/reticulate/articles/python_packages.html).
 
 ### 3. Check that it works
 
-```{r, eval=FALSE}
+```{r}
 library(xql)
 conn <- xql_connect()
-reticulate::py_config()  # shows which Python is in use
-DBI::dbDisconnect(conn)
+reticulate::py_module_available("xarray_sql")
 ```
 
-Loading `xql` does not start Python; `xql_connect()` does. If it fails, see
+Loading `xql` does not start Python; `xql_connect()` does. The quick start
+below reuses this connection. If it fails, see
 [Troubleshooting](#troubleshooting).
 
 ## Quick start
 
 This example writes a small NetCDF file and queries it:
 
-```{r, eval=FALSE}
-library(xql)
+```{r}
 library(dplyr)
 
 # A 2 x 3 grid with dimensions y and x and one variable, v
@@ -110,9 +89,8 @@ dataset <- reticulate::py_eval(
      coords={'y': [10, 20], 'x': [100, 120, 140]})",
   convert = FALSE
 )
-dataset$to_netcdf(path, engine = "netcdf4")
+invisible(dataset$to_netcdf(path, engine = "netcdf4"))
 
-conn <- xql_connect()
 grid <- xql_open(conn, path, name = "grid")
 
 query <- grid |>
@@ -120,18 +98,12 @@ query <- grid |>
   arrange(y, x)
 
 collect(query)
-#>   y   x  v
-#> 1 10 120 12
-#> 2 10 140 13
-#> 3 20 120 22
-#> 4 20 140 23
 ```
 
 `xql_open()` returns a lazy `dplyr` table. Nothing is read until you call
 `collect()` or another function that materializes results. Keep the
-connection open and the file in place while you query it. The
-examples below reuse `conn` and `grid`; when you are done, run
-`DBI::dbDisconnect(conn)` and `unlink(path)`.
+connection open and the file in place while you query it; the examples below
+reuse `conn`, `grid`, and `query`.
 
 > **Tip:** compare integer coordinates with integer literals, as in
 > `x >= 120L`. With `x >= 120`, the engine converts the column to a double
@@ -152,7 +124,7 @@ examples below reuse `conn` and `grid`; when you are done, run
 
 The connection is a DBI connection, so `dplyr` verbs and plain SQL both work:
 
-```{r, eval=FALSE}
+```{r}
 grid |>
   group_by(y) |>
   summarise(mean_v = mean(v, na.rm = TRUE)) |>
@@ -184,16 +156,23 @@ reference system (CRS) or keep general CF metadata.
 These filters work in the data's own coordinates. They do not reproject
 anything.
 
-```{r, eval=FALSE}
+```{r}
 # Rectangle: x between 110 and 140, y between 10 and 20
 xql_filter_bbox(query, "x", "y", xlim = c(110, 140), ylim = c(10, 20))
 
-# Longitude range that crosses the seam of a 0-360 grid.
-# `global` stands for a table with lon and lat columns, such as a
-# global climate grid opened with xql_open().
-xql_filter_longitude_bbox(global, "lon", "lat",
-  lonlim = c(350, 10), latlim = c(-10, 10), domain = c(0, 360)
+# Longitude range that crosses the seam of a 0-360 grid
+lonlat <- reticulate::py_eval(
+  "__import__('xarray').Dataset(
+     {'t': (('lat', 'lon'), [[1, 2, 3, 4]])},
+     coords={'lat': [0], 'lon': [0, 5, 180, 355]})",
+  convert = FALSE
 )
+xql_register(conn, "lonlat", lonlat)
+tbl(conn, "lonlat") |>
+  xql_filter_longitude_bbox("lon", "lat",
+    lonlim = c(350, 10), latlim = c(-10, 10), domain = c(0, 360)
+  ) |>
+  collect()
 
 # Polygon mask (needs sf and stars)
 polygon <- sf::st_as_sfc("POLYGON ((120 10, 140 10, 120 20, 120 10))")
@@ -216,11 +195,15 @@ xql_filter_spatial(query, "x", "y", polygon)
 data frame. A filter listed under `partial_filters` on the `TableScan` is
 applied while reading, so chunks that cannot match are skipped:
 
-```{r, eval=FALSE}
+```{r}
 cat(xql_explain(query)$plan[1])
-#> Sort: grid.y ASC NULLS LAST, grid.x ASC NULLS LAST
-#>   Filter: grid.x >= Int64(120)
-#>     TableScan: grid projection=[y, x, v], partial_filters=[grid.x >= Int64(120)]
+```
+
+When you are done, close the connection and remove the file:
+
+```{r}
+DBI::dbDisconnect(conn)
+unlink(path)
 ```
 
 ## Limitations
@@ -234,16 +217,13 @@ cat(xql_explain(query)$plan[1])
 
 ## Troubleshooting
 
-- **`ModuleNotFoundError: No module named 'xarray_sql'`**: reticulate is using
-  a Python without xarray-sql. Run `reticulate::py_config()` to see which one.
-  Call `py_require()` before anything starts Python, or set
-  `RETICULATE_PYTHON` before R starts. Once Python has started in an R
-  session, restart R to switch.
-- **Errors opening NetCDF files**: install `netCDF4` in the Python environment
-  (it is included in both setups above).
-- **A different Python is used despite `py_require()`**: an existing
-  environment, such as `~/.virtualenvs/r-reticulate`, may take precedence. Set
-  `RETICULATE_PYTHON=managed` before starting R.
+- **`ModuleNotFoundError: No module named 'xarray_sql'`** or a warning that
+  `py_require()` packages are not installed: reticulate chose another Python,
+  such as an existing `~/.virtualenvs/r-reticulate`. Run
+  `reticulate::py_config()` to see which one. Set `RETICULATE_PYTHON=managed`
+  before starting R so `py_require()` is used, and restart R if Python has
+  already started. See reticulate's
+  [order of discovery](https://rstudio.github.io/reticulate/articles/versions.html#order-of-discovery).
 
 ## Contributing
 
