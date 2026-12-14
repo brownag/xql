@@ -1,4 +1,4 @@
-pruning_scan <- function(filtered) {
+with_pruning_fixture <- function(run) {
   fixture <- reticulate::py_run_string(
     r"(
 def pruning_fixture():
@@ -15,7 +15,7 @@ def pruning_fixture():
 
     def count_value_read(block, names):
         if "value" in names:
-            reads.append(block)
+            reads.append(block["x"].start)
 
     def tracking_reader(*args, **kwargs):
         return original(*args, _iteration_callback=count_value_read, **kwargs)
@@ -26,9 +26,9 @@ def pruning_fixture():
     def restore():
         sql.read_xarray_table = original
 
-    return dataset, install, restore, reads.clear, lambda: len(reads)
+    return dataset, install, restore, reads.clear, lambda: len(reads), reads.copy
 
-dataset, install, restore, reset, count = pruning_fixture()
+dataset, install, restore, reset, count, blocks = pruning_fixture()
 )",
     local = TRUE, convert = FALSE
   )
@@ -39,15 +39,13 @@ dataset, install, restore, reset, count = pruning_fixture()
     xql_register(conn, "pruning_grid", fixture$dataset),
     finally = fixture$restore()
   )
-  query <- dplyr::tbl(conn, "pruning_grid")
-  if (filtered) {
-    query <- dplyr::filter(query, x < 2L)
-  }
-  query <- dplyr::select(query, value)
-  fixture$reset()
-  rows <- dplyr::collect(query)
-  list(
-    values = sort(rows$value, na.last = TRUE),
-    reads = reticulate::py_to_r(fixture$count())
+  run(
+    dplyr::tbl(conn, "pruning_grid"),
+    list(
+      reset = function() invisible(fixture$reset()),
+      count = function() reticulate::py_to_r(fixture$count()),
+      # The zero-based x start uniquely identifies each chunk on this grid.
+      blocks = function() as.integer(reticulate::py_to_r(fixture$blocks()))
+    )
   )
 }
