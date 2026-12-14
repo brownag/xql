@@ -12,11 +12,11 @@ Imports:
     DBI,
     dbplyr,
     methods,
+    nanoarrow,
     reticulate
 Suggests:
     arrow,
     dplyr,
-    nanoarrow,
     sf,
     stars,
     testthat (>= 3.2.0)

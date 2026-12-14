@@ -57,7 +57,9 @@ setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
 })
 
 xql_table_to_data_frame <- function(table) {
-  rows <- reticulate::py_to_r(table$to_pandas())
-  attr(rows, "pandas.index") <- NULL
+  stream <- xql_arrow_stream(table)
+  on.exit(nanoarrow::nanoarrow_pointer_release(stream))
+  rows <- as.data.frame(stream)
+  rownames(rows) <- NULL
   rows
 }

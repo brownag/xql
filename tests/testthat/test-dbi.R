@@ -89,3 +89,21 @@ test_that("registration rejects names DataFusion cannot look up", {
   expect_error(xql_register(conn, "xql.netcdf.abc", dataset), "without dots")
   expect_error(xql_register(conn, "Abc", dataset), "must be lowercase")
 })
+
+test_that("DBI fetches return plain R data frames with Arrow-derived types", {
+  conn <- dbi_fixture()
+  on.exit(DBI::dbDisconnect(conn))
+  sql <- 'SELECT i, v, "group", "odd""name" FROM "toy table" ORDER BY i'
+  rows <- DBI::dbGetQuery(conn, sql)
+  expect_s3_class(rows, "data.frame")
+  expect_false(inherits(rows, "python.builtin.object"))
+  expect_named(rows, c("i", "v", "group", 'odd"name'))
+  expect_type(rows$v, "double")
+  expect_type(rows$group, "character")
+  expect_equal(rows$`odd"name`, 1:5 + 0)
+  expect_identical(rownames(rows), as.character(1:5))
+
+  empty <- DBI::dbGetQuery(conn, paste(sql, "LIMIT 0"))
+  expect_named(empty, names(rows))
+  expect_identical(vapply(empty, typeof, ""), vapply(rows, typeof, ""))
+})
