@@ -31,22 +31,5 @@ xql_filter_longitude_bbox <- function(x, lon_col, lat_col, lonlim, latlim, domai
   if (!ok(lonlim) || any(lonlim < domain[[1L]] | lonlim > domain[[2L]])) {
     stop("`lonlim` must contain finite numeric bounds within `domain`.", call. = FALSE)
   }
-  wrapped <- lonlim[[1L]] > lonlim[[2L]]
-  if (!wrapped) {
-    return(xql_filter_bbox(x, lon_col, lat_col, lonlim, latlim))
-  }
-  # The domain stands in for the wrapped longitude interval during validation.
-  bbox_validate(x, lon_col, lat_col, domain, latlim)
-
-  integer <- bbox_integer_axes(x, c(lon_col, lat_col))
-  lo <- bbox_sql_bounds(c(lonlim[[1L]], domain[[2L]]), integer[[1L]])
-  hi <- bbox_sql_bounds(c(domain[[1L]], lonlim[[2L]]), integer[[1L]])
-  lat <- bbox_sql_bounds(latlim, integer[[2L]])
-  lon <- dplyr::sym(lon_col)
-  dplyr::filter(
-    x,
-    !!lon >= !!lo[[1L]] | !!lon <= !!hi[[2L]],
-    !!dplyr::sym(lat_col) >= !!lat[[1L]],
-    !!dplyr::sym(lat_col) <= !!lat[[2L]]
-  )
+  bbox_filter(x, lon_col, lat_col, lonlim, latlim, domain)
 }

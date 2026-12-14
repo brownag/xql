@@ -142,3 +142,13 @@ test_that("integer bounds beyond int32 still prune value reads", {
     expect_equal(reads(bounded), 1L)
   }, x_offset = 3e9)
 })
+
+test_that("wrapped fractional bounds on an integer axis snap on both sides", {
+  skip_if_no_xql()
+  with_pruning_fixture(function(grid, counter) {
+    sql <- as.character(dbplyr::sql_render(
+      xql_filter_longitude_bbox(grid, "x", "y", c(5.5, 1.5), c(10, 30), c(0, 7))
+    ))
+    expect_match(sql, '"x" >= 6 OR "x" <= 1', fixed = TRUE)
+  })
+})
