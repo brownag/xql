@@ -1,128 +1,245 @@
 xql
 ================
 
-`xql` is an experimental R interface to xarray-sql. Build lazy `dplyr`
-queries against labeled arrays and materialize the results in R.
+`xql` lets you query labeled multidimensional arrays (NetCDF files and
+[xarray](https://xarray.dev) Datasets) from R with `dplyr` verbs or SQL.
+It is an R interface to the Python package
+[xarray-sql](https://github.com/xqlsystems/xarray-sql), which runs
+queries with the [Apache DataFusion](https://datafusion.apache.org)
+engine.
 
-## Setup
+Each grid cell becomes a table row: one column per dimension coordinate
+and one per data variable. Queries stay lazy until you collect them, and
+filters on coordinates can skip chunks of the source data that cannot
+match, so you read only the part of a large array that you need.
 
-R prerequisites: `DBI`, `dbplyr`, `methods`, and `reticulate` are
-required. The examples and tests also use `dplyr`, `arrow`, `nanoarrow`,
-`sf`, `stars`, `testthat`, and `devtools`.
+> **Status:** experimental. The interface may change, and it is tested
+> on Linux with Python 3.12.
 
-Create the Python environment from the package root with CPython 3.12
-(use a real `python3.12` binary, not a shim) and the pinned
-requirements. Installing `xarray-sql` from PyPI uses a prebuilt wheel,
-so no Rust toolchain is needed on Linux x86_64:
+## Installation
 
-``` sh
-python3.12 -m venv /abs/path/xql-venv
-/abs/path/xql-venv/bin/python -m pip install --upgrade pip
-/abs/path/xql-venv/bin/python -m pip install -r requirements-python.txt
+`xql` needs both an R package and a Python environment.
+
+### 1. Install the R package
+
+``` r
+# install.packages("pak")
+pak::pak("brownag/xql")
+
+# dplyr is recommended for building queries
+install.packages("dplyr")
 ```
 
-The pins are the tested set: Python 3.12.12, xarray-sql 0.8.0,
-DataFusion 55.0.0, PyArrow 26.0.1, xarray 2026.12.0, NumPy 2.5.5, pandas
-3.1.2, netCDF4 1.7.5.1.post1, and Dask 2026.11.0. The previous set
-(pandas 2.3.0, xarray 2025.7.0, NumPy 2.3.1, Dask 2025.5.1, and netCDF4
-1.7.2, with the same xarray-sql, DataFusion, and PyArrow versions) is
-also verified.
+Optional packages enable more features: `arrow` (Arrow tables), `stars`
+(gridded output), and `sf` (polygon masks).
 
-Install the R package into a library and point reticulate at the
-interpreter with an absolute path before starting R:
+### 2. Set up Python
 
-``` sh
-mkdir -p /abs/path/xql-rlib
-R CMD INSTALL --library=/abs/path/xql-rlib .
-export RETICULATE_PYTHON=/abs/path/xql-venv/bin/python
-export R_LIBS=/abs/path/xql-rlib
-Rscript --vanilla tools/smoke-xarray-sql.R
+The simplest route lets
+[reticulate](https://rstudio.github.io/reticulate/) create and manage
+the Python environment for you, using [uv](https://docs.astral.sh/uv/).
+Run this at the start of each session, before connecting:
+
+``` r
+reticulate::py_require(
+  c("xarray-sql==0.8.0", "netCDF4", "dask"),
+  python_version = "3.12"
+)
 ```
 
-The smoke script prints the interpreter and the `xarray_sql` import
-path; it exits non-zero on failure. Loading `xql` does not initialize
-Python; connecting does.
+The first call downloads Python and the packages, which takes a minute
+or two. Later sessions reuse the cache. To make it permanent, put the
+call in your `~/.Rprofile` or the project’s `.Rprofile`.
 
-## Query a local NetCDF file
+If reticulate picks up a different Python instead (for example an
+existing `~/.virtualenvs/r-reticulate`), start R with
+`RETICULATE_PYTHON=managed` set, or see the alternative below.
 
-In a fresh R session, create a temporary fixture and query it:
+#### Alternative: a pinned virtual environment
+
+To reproduce the exact tested versions, build a virtual environment from
+[`requirements-python.txt`](requirements-python.txt) and point
+reticulate at it:
+
+``` sh
+python3.12 -m venv ~/.venvs/xql
+~/.venvs/xql/bin/python -m pip install -r requirements-python.txt
+```
+
+Then, before starting R (or in `~/.Renviron`):
+
+``` sh
+RETICULATE_PYTHON=~/.venvs/xql/bin/python
+```
+
+Use a real `python3.12` binary, not a shim such as pyenv’s or uv’s, so
+the environment’s interpreter path stays valid.
+
+### 3. Check that it works
+
+``` r
+library(xql)
+conn <- xql_connect()
+reticulate::py_config()  # shows which Python is in use
+DBI::dbDisconnect(conn)
+```
+
+Loading `xql` does not start Python; `xql_connect()` does. If it fails,
+see [Troubleshooting](#troubleshooting).
+
+## Quick start
+
+This example writes a small NetCDF file and queries it:
 
 ``` r
 library(xql)
 library(dplyr)
 
+# A 2 x 3 grid with dimensions y and x and one variable, v
 path <- tempfile(fileext = ".nc")
 dataset <- reticulate::py_eval(
-  "__import__('xarray').Dataset({'v': (('y', 'x'), [[11, 12, 13], [21, 22, 23]])}, coords={'y': [10, 20], 'x': [100, 120, 140]})",
+  "__import__('xarray').Dataset(
+     {'v': (('y', 'x'), [[11, 12, 13], [21, 22, 23]])},
+     coords={'y': [10, 20], 'x': [100, 120, 140]})",
   convert = FALSE
 )
 dataset$to_netcdf(path, engine = "netcdf4")
 
 conn <- xql_connect()
-query <- xql_open(conn, path, name = "grid") |>
-  filter(x >= 120) |>
-  arrange(y, x) |>
-  select(y, x, v)
+grid <- xql_open(conn, path, name = "grid")
+
+query <- grid |>
+  filter(x >= 120L) |>
+  arrange(y, x)
 
 collect(query)
-arrow::as_arrow_table(query)
-stream <- nanoarrow::as_nanoarrow_array_stream(query)
-arrow::as_arrow_table(stream)  # consume the stream
-xql_as_stars(query)
+#>   y   x  v
+#> 1 10 120 12
+#> 2 10 140 13
+#> 3 20 120 22
+#> 4 20 140 23
 
 DBI::dbDisconnect(conn)
 unlink(path)
 ```
 
-Keep the connection and file available while querying. NetCDF data
-variables must share the same ordered dimension tuple. Arrow and
-nanoarrow use the query schema by default; pass `schema` to request a
-compatible cast. Passing an explicit nanoarrow schema requires the R
-`arrow` package. If the schema differs from the query schema, the result
-is materialized before returning a new stream.
+`xql_open()` returns a lazy `dplyr` table. Nothing is read until you
+call `collect()` or another function that materializes results. Keep the
+connection open and the file in place while you query it.
 
-`xql_as_stars()` supports one numeric variable on a rectilinear grid
-with finite numeric dimension coordinates. It preserves axis order and
-cell centers, rejects curvilinear grids, and does not infer a CRS or
-preserve general CF metadata.
+> **Tip:** compare integer coordinates with integer literals, as in
+> `x >= 120L`. With `x >= 120`, the engine converts the column to a
+> double before comparing, which stops it from skipping chunks.
+> `xql_filter_bbox()` handles this for you.
 
-With the connection still open, use `xql_filter_spatial()` to mask a
-grid with a polygon in the grid’s native XY coordinates:
+## Usage
+
+### Open data
+
+- **NetCDF files:** `xql_open(conn, path, name = NULL)`. All data
+  variables must share the same ordered dimensions.
+- **xarray Datasets** already in Python, such as Zarr stores or remote
+  data opened with xarray: `xql_register(conn, name, dataset)`, then
+  `dplyr::tbl(conn, name)`.
+
+### Query with dplyr or SQL
+
+The connection is a DBI connection, so `dplyr` verbs and plain SQL both
+work:
 
 ``` r
+grid |>
+  group_by(y) |>
+  summarise(mean_v = mean(v, na.rm = TRUE)) |>
+  collect()
+
+DBI::dbGetQuery(conn, "SELECT y, AVG(v) AS mean_v FROM grid GROUP BY y")
+```
+
+`DBI::dbSendQuery()` with `DBI::dbFetch(res, n)` reads large results in
+batches. Without an `ORDER BY`, the first batches read only the chunks
+they need.
+
+### Get results in other forms
+
+| Function                                      | Returns                  |
+|-----------------------------------------------|--------------------------|
+| `collect(query)`                              | a data frame             |
+| `arrow::as_arrow_table(query)`                | an Arrow table           |
+| `nanoarrow::as_nanoarrow_array_stream(query)` | a streaming Arrow reader |
+| `xql_as_stars(query)`                         | a `stars` grid           |
+
+`xql_as_stars()` supports one numeric variable on a regular
+(rectilinear) grid. It keeps the axis order and cell centers, but does
+not set a coordinate reference system (CRS) or keep general CF metadata.
+
+### Filter by location
+
+These filters work in the data’s own coordinates. They do not reproject
+anything.
+
+``` r
+# Rectangle: x between 110 and 140, y between 10 and 20
+xql_filter_bbox(query, "x", "y", xlim = c(110, 140), ylim = c(10, 20))
+
+# Longitude range that crosses the seam of a 0-360 grid
+# (for a grid with lon and lat columns)
+xql_filter_longitude_bbox(query, "lon", "lat",
+  lonlim = c(350, 10), latlim = c(-10, 10), domain = c(0, 360)
+)
+
+# Polygon mask (needs sf and stars)
 polygon <- sf::st_as_sfc("POLYGON ((120 10, 140 10, 120 20, 120 10))")
 xql_filter_spatial(query, "x", "y", polygon)
 ```
 
-SQL first restricts the query to the polygon’s bounding box. The bounded
-grid is then materialized as `stars` and `sf` tests cell centers in R
-using planar geometry. The mask includes boundary centers, including
-those on hole boundaries, and preserves the bounded axes and existing
-missing values. The function errors if the bounding box selects no cell
-centers. It does not reproject geometry or handle polygons crossing a
-coordinate seam. Engine-side polygon masking is a follow-up because the
-pinned engine lacks the spatial predicates.
+- `xql_filter_bbox()` keeps cells inside a rectangle. It runs in the
+  query engine, so chunks outside the box are never read.
+- `xql_filter_longitude_bbox()` handles a longitude interval whose lower
+  bound is greater than its upper bound, such as 350 to 10 on a 0 to 360
+  grid. It selects both sides of the seam.
+- `xql_filter_spatial()` first narrows the query to the polygon’s
+  bounding box in the engine, then keeps the cells whose centers fall
+  inside the polygon (boundaries included) and returns a `stars` grid.
+  It does not handle polygons that cross a coordinate seam.
 
-To filter by a longitude interval that crosses a seam, give an explicit
-native domain. A lower bound above the upper bound wraps, selecting
-`[lower, domain max]` and `[domain min, upper]` inclusively, without
-normalizing or reprojecting coordinates:
+### Inspect a query
+
+`xql_explain(query)` returns the logical and physical DataFusion plans
+as a data frame. A filter listed under `partial_filters` on the
+`TableScan` is applied while reading, so chunks that cannot match are
+skipped:
 
 ``` r
-xql_filter_longitude_bbox(query, "x", "y", c(130, 110), c(10, 20), c(100, 140))
+cat(xql_explain(query)$plan[1])
+#> Sort: grid.y ASC NULLS LAST, grid.x ASC NULLS LAST
+#>   Filter: grid.x >= Int64(120)
+#>     TableScan: grid projection=[y, x, v], partial_filters=[grid.x >= Int64(120)]
 ```
 
-Package tests run offline by default. To run the Python integration
-tests, use the environment above from the package root:
+## Limitations
 
-``` sh
-XQL_RUN_PYTHON_TESTS=true Rscript --vanilla -e 'devtools::test(stop_on_failure = TRUE)'
-```
+- Experimental and tested only on Linux with Python 3.12.
+- Curvilinear grids and CF metadata (for example CRS or units) are not
+  carried into R results.
+- Polygon masks run in R after a bounding-box query. The engine does not
+  yet support polygon predicates.
+- Spatial filters use native coordinates only, with no reprojection.
 
-## Checking
+## Troubleshooting
 
-`tools/check.sh` runs the offline tests, the live tests, and a live `R CMD
-check` of the built package against one Python environment. Set `XQL_PYTHON`
-to its interpreter. CI runs it once per environment: `requirements-python.txt`
-(current) and `ci/requirements-python-previous.txt` (previous). It fails on any
-test failure, live skip, or check status other than OK.
+- **`ModuleNotFoundError: No module named 'xarray_sql'`**: reticulate is
+  using a Python without xarray-sql. Run `reticulate::py_config()` to
+  see which one. Call `py_require()` before anything starts Python, or
+  set `RETICULATE_PYTHON` before R starts. Once Python has started in an
+  R session, restart R to switch.
+- **Errors opening NetCDF files**: install `netCDF4` in the Python
+  environment (it is included in both setups above).
+- **A different Python is used despite `py_require()`**: an existing
+  environment, such as `~/.virtualenvs/r-reticulate`, may take
+  precedence. Set `RETICULATE_PYTHON=managed` before starting R.
+
+## Contributing
+
+See [CONTRIBUTING.md](.github/CONTRIBUTING.md) for the development
+setup, tests, and checks.
