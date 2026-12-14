@@ -1,0 +1,51 @@
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+      R_KEEP_PKG_SOURCE: yes
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libnetcdf-dev libhdf5-dev libudunits2-dev libgdal-dev libgeos-dev libproj-dev
+
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          needs: check
+          extra-packages: any::devtools
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Python environments
+        run: |
+          python -m venv "$RUNNER_TEMP/py-current"
+          "$RUNNER_TEMP/py-current/bin/pip" install -r requirements-python.txt
+          python -m venv "$RUNNER_TEMP/py-previous"
+          "$RUNNER_TEMP/py-previous/bin/pip" install -r tools/requirements-python-previous.txt
+
+      - name: Dual-stack check
+        env:
+          XQL_PYTHON_CURRENT: ${{ runner.temp }}/py-current/bin/python
+          XQL_PYTHON_PREVIOUS: ${{ runner.temp }}/py-previous/bin/python
+        run: bash tools/check.sh
