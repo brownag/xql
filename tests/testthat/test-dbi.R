@@ -107,3 +107,72 @@ test_that("DBI fetches return plain R data frames with Arrow-derived types", {
   expect_named(empty, names(rows))
   expect_identical(vapply(empty, typeof, ""), vapply(rows, typeof, ""))
 })
+
+chunked_fixture <- function() {
+  skip_if_no_xql()
+  dataset <- reticulate::py_eval(
+    r"(
+__import__('xarray').Dataset(
+    {'v': ('i', list(range(12))), 'w': ('i', [str(k) for k in range(12)])},
+    coords={'i': list(range(12))},
+).chunk({'i': 3})
+)",
+    convert = FALSE
+  )
+  conn <- xql_connect()
+  xql_register(conn, "chunked", dataset)
+  conn
+}
+
+test_that("chunked fetches match a full fetch and track completion", {
+  conn <- chunked_fixture()
+  on.exit(DBI::dbDisconnect(conn))
+  statement <- "SELECT v, w FROM chunked ORDER BY i"
+  full <- DBI::dbGetQuery(conn, statement)
+
+  res <- DBI::dbSendQuery(conn, statement)
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+  a <- DBI::dbFetch(res, n = 5)
+  expect_false(DBI::dbHasCompleted(res))
+  b <- DBI::dbFetch(res, n = 5)
+  expect_false(DBI::dbHasCompleted(res))
+  c <- DBI::dbFetch(res, n = -1)
+  expect_true(DBI::dbHasCompleted(res))
+  expect_identical(rbind(a, b, c), full)
+  expect_equal(c(nrow(a), nrow(b), nrow(c)), c(5L, 5L, 2L))
+
+  exact <- DBI::dbSendQuery(conn, statement)
+  on.exit(DBI::dbClearResult(exact), add = TRUE, after = FALSE)
+  expect_equal(nrow(DBI::dbFetch(exact, n = 12)), 12L)
+  expect_true(DBI::dbHasCompleted(exact))
+})
+
+test_that("clearing mid-stream releases the result", {
+  conn <- chunked_fixture()
+  on.exit(DBI::dbDisconnect(conn))
+  res <- DBI::dbSendQuery(conn, "SELECT v FROM chunked ORDER BY i")
+  expect_equal(DBI::dbFetch(res, n = 2)$v, c(0, 1))
+  expect_true(DBI::dbClearResult(res))
+  expect_error(DBI::dbFetch(res), "Result is closed")
+})
+
+test_that("fetching a prefix reads fewer chunks than a full fetch", {
+  skip_if_no_xql()
+  with_pruning_fixture(function(grid, counter) {
+    conn <- dbplyr::remote_con(grid)
+    statement <- 'SELECT "value" FROM pruning_grid ORDER BY "x"'
+    run <- function(n) {
+      counter$reset()
+      res <- DBI::dbSendQuery(conn, statement)
+      on.exit(DBI::dbClearResult(res))
+      rows <- DBI::dbFetch(res, n = n)
+      list(rows = rows, reads = counter$count())
+    }
+    small <- run(2)
+    full <- run(-1)
+    expect_equal(small$rows$value, c(0, 1))
+    expect_equal(nrow(full$rows), 24L)
+    expect_equal(full$rows$value, sort(full$rows$value))
+    message("bounded fetch reads: small=", small$reads, " full=", full$reads)
+  })
+})

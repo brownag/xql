@@ -8,7 +8,7 @@ setMethod("dbSendQuery", c("xql_connection", "character"),
   }
   state <- new.env(parent = emptyenv())
   state$query <- conn@state$context$sql(statement)
-  state$offset <- 0L
+  state$done <- FALSE
   new("xql_result", conn = conn, state = state)
 })
 
@@ -17,14 +17,15 @@ setMethod("dbIsValid", "xql_result", function(dbObj, ...) {
 })
 
 setMethod("dbClearResult", "xql_result", function(res, ...) {
+  xql_close_stream(res@state)
   res@state$query <- NULL
-  res@state$rows <- NULL
+  res@state$buffer <- NULL
   TRUE
 })
 
 setMethod("dbHasCompleted", "xql_result", function(res, ...) {
   state <- res@state
-  dbIsValid(res) && !is.null(state$rows) && state$offset == nrow(state$rows)
+  dbIsValid(res) && isTRUE(state$done) && is.null(state$buffer)
 })
 
 setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
@@ -37,24 +38,57 @@ setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
   }
 
   state <- res@state
+  empty <- function() {
+    xql_table_to_data_frame(state$query$schema()$empty_table())
+  }
   if (n == 0) {
-    if (!is.null(state$rows)) {
-      return(state$rows[0L, , drop = FALSE])
-    }
-    table <- state$query$schema()$empty_table()
-    return(xql_table_to_data_frame(table))
+    return(if (is.null(state$buffer)) empty() else state$buffer[0L, , drop = FALSE])
   }
 
-  if (is.null(state$rows)) {
-    state$rows <- xql_table_to_data_frame(state$query$to_arrow_table())
+  limit <- if (n == -1) Inf else n
+  while (!state$done && (is.null(state$buffer) || nrow(state$buffer) < limit)) {
+    xql_pull_batch(state)
   }
-  remaining <- nrow(state$rows) - state$offset
-  count <- if (n == -1) remaining else min(n, remaining)
-  rows <- state$rows[state$offset + seq_len(count), , drop = FALSE]
-  state$offset <- state$offset + count
+  rows <- state$buffer
+  if (is.null(rows)) {
+    return(empty())
+  }
+  count <- min(limit, nrow(rows))
+  state$buffer <- if (count < nrow(rows)) {
+    rows[-seq_len(count), , drop = FALSE]
+  }
+  rows <- rows[seq_len(count), , drop = FALSE]
   rownames(rows) <- NULL
+  # Probe one batch ahead so completion is known right after the last row.
+  while (!state$done && is.null(state$buffer)) {
+    xql_pull_batch(state)
+  }
   rows
 })
+
+xql_pull_batch <- function(state) {
+  if (is.null(state$stream)) {
+    state$stream <- xql_arrow_stream(state$query)
+  }
+  batch <- state$stream$get_next()
+  if (is.null(batch)) {
+    xql_close_stream(state)
+    state$done <- TRUE
+    return(invisible())
+  }
+  rows <- nanoarrow::convert_array(batch)
+  if (nrow(rows) > 0L) {
+    state$buffer <- rbind(state$buffer, rows)
+  }
+  invisible()
+}
+
+xql_close_stream <- function(state) {
+  if (!is.null(state$stream)) {
+    nanoarrow::nanoarrow_pointer_release(state$stream)
+    state$stream <- NULL
+  }
+}
 
 xql_table_to_data_frame <- function(table) {
   stream <- xql_arrow_stream(table)
