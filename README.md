@@ -1,24 +1,52 @@
-# xql
+xql
+================
 
-`xql` is an experimental R interface to xarray-sql. Build lazy `dplyr` queries
-against labeled arrays and materialize the results in R.
+`xql` is an experimental R interface to xarray-sql. Build lazy `dplyr`
+queries against labeled arrays and materialize the results in R.
 
 ## Setup
 
-Install the R package from this checkout with `R CMD INSTALL .`. The example
-uses the optional R packages `dplyr`, `arrow`, `nanoarrow`, `sf`, and `stars`.
+R prerequisites: `DBI`, `dbplyr`, `methods`, and `reticulate` are
+required. The examples and tests also use `dplyr`, `arrow`, `nanoarrow`,
+`sf`, `stars`, `testthat`, and `devtools`.
 
-Prepare a Python environment separately and set `RETICULATE_PYTHON` to the
-absolute path to its `bin/python` before starting R. The tested environment used
-Python 3.12.12, xarray-sql 0.8.0, xarray 2025.7.0, DataFusion 55.0.0, PyArrow
-26.0.1, NumPy 2.3.1, pandas 2.3.0, and netCDF4 1.7.2. Loading `xql` does not
-initialize Python; connecting does.
+Create the Python environment from the package root with CPython 3.12
+(use a real `python3.12` binary, not a shim) and the pinned
+requirements. Installing `xarray-sql` from PyPI uses a prebuilt wheel,
+so no Rust toolchain is needed on Linux x86_64:
+
+``` sh
+python3.12 -m venv /abs/path/xql-venv
+/abs/path/xql-venv/bin/python -m pip install --upgrade pip
+/abs/path/xql-venv/bin/python -m pip install -r requirements-python.txt
+```
+
+The pins are the tested set: Python 3.12.12, xarray-sql 0.8.0,
+DataFusion 55.0.0, PyArrow 26.0.1, xarray 2025.7.0, NumPy 2.3.1, pandas
+2.3.0, netCDF4 1.7.2, and Dask 2025.5.1. Unpinned latest releases (for
+example pandas 3 and xarray 2026.12) pass the smoke script but fail the
+live tests, so keep the pins.
+
+Install the R package into a library and point reticulate at the
+interpreter with an absolute path before starting R:
+
+``` sh
+mkdir -p /abs/path/xql-rlib
+R CMD INSTALL --library=/abs/path/xql-rlib .
+export RETICULATE_PYTHON=/abs/path/xql-venv/bin/python
+export R_LIBS=/abs/path/xql-rlib
+Rscript --vanilla tools/smoke-xarray-sql.R
+```
+
+The smoke script prints the interpreter and the `xarray_sql` import
+path; it exits non-zero on failure. Loading `xql` does not initialize
+Python; connecting does.
 
 ## Query a local NetCDF file
 
 In a fresh R session, create a temporary fixture and query it:
 
-```r
+``` r
 library(xql)
 library(dplyr)
 
@@ -45,34 +73,41 @@ DBI::dbDisconnect(conn)
 unlink(path)
 ```
 
-Keep the connection and file available while querying. NetCDF data variables
-must share the same ordered dimension tuple. Arrow and nanoarrow use the query
-schema by default; pass `schema` to request a compatible cast. Passing an
-explicit nanoarrow schema requires the R `arrow` package. If the schema differs
-from the query schema, the result is materialized before returning a new stream.
+Keep the connection and file available while querying. NetCDF data
+variables must share the same ordered dimension tuple. Arrow and
+nanoarrow use the query schema by default; pass `schema` to request a
+compatible cast. Passing an explicit nanoarrow schema requires the R
+`arrow` package. If the schema differs from the query schema, the result
+is materialized before returning a new stream.
 
-`xql_as_stars()` supports one numeric variable on a rectilinear grid with
-finite numeric dimension coordinates. It preserves axis order and cell centers,
-rejects curvilinear grids, and does not infer a CRS or preserve general CF
-metadata.
+`xql_as_stars()` supports one numeric variable on a rectilinear grid
+with finite numeric dimension coordinates. It preserves axis order and
+cell centers, rejects curvilinear grids, and does not infer a CRS or
+preserve general CF metadata.
 
-With the connection still open, use `xql_filter_spatial()` to mask a grid
-with a polygon in the grid's native XY coordinates:
+With the connection still open, use `xql_filter_spatial()` to mask a
+grid with a polygon in the grid’s native XY coordinates:
 
-```r
+``` r
 polygon <- sf::st_as_sfc("POLYGON ((120 10, 140 10, 120 20, 120 10))")
 xql_filter_spatial(query, "x", "y", polygon)
 ```
 
-SQL first restricts the query to the polygon's bounding box. The bounded
-grid is then materialized as `stars` and `sf` tests cell centers in R using
-planar geometry. The mask includes boundary centers, including those on hole
-boundaries, and preserves the bounded axes and existing missing values. The
-function errors if the bounding box selects no cell centers. It does not
-reproject geometry or handle polygons crossing a coordinate seam. Engine-side
-polygon masking is a follow-up because the pinned engine lacks the spatial
-predicates.
+SQL first restricts the query to the polygon’s bounding box. The bounded
+grid is then materialized as `stars` and `sf` tests cell centers in R
+using planar geometry. The mask includes boundary centers, including
+those on hole boundaries, and preserves the bounded axes and existing
+missing values. The function errors if the bounding box selects no cell
+centers. It does not reproject geometry or handle polygons crossing a
+coordinate seam. Engine-side polygon masking is a follow-up because the
+pinned engine lacks the spatial predicates.
 
-Package tests run offline by default. To enable the Python integration tests
-from the checkout, set `XQL_RUN_PYTHON_TESTS=true` and `RETICULATE_PYTHON`, then run
-`Rscript --vanilla -e 'devtools::test(stop_on_failure = TRUE)'`.
+Package tests run offline by default. To run the Python integration
+tests, use the environment above from the package root:
+
+``` sh
+XQL_RUN_PYTHON_TESTS=true Rscript --vanilla -e 'devtools::test(stop_on_failure = TRUE)'
+```
+
+With the pinned environment the live suite reports 152 passed and no
+skips.

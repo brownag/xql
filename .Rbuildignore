@@ -5,3 +5,5 @@
 ^LICENSE\.md$
 ^\.git$
 ^tools$
+^requirements-python\.txt$
+^README\.Rmd$
