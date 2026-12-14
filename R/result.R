@@ -9,6 +9,9 @@ setMethod("dbSendQuery", c("xql_connection", "character"),
   state <- new.env(parent = emptyenv())
   state$query <- conn@state$context$sql(statement)
   state$done <- FALSE
+  # Pulled batches not yet returned; `offset` rows of the first are consumed.
+  state$batches <- list()
+  state$offset <- 0L
   new("xql_result", conn = conn, state = state)
 })
 
@@ -19,13 +22,13 @@ setMethod("dbIsValid", "xql_result", function(dbObj, ...) {
 setMethod("dbClearResult", "xql_result", function(res, ...) {
   xql_close_stream(res@state)
   res@state$query <- NULL
-  res@state$buffer <- NULL
+  res@state$batches <- list()
   TRUE
 })
 
 setMethod("dbHasCompleted", "xql_result", function(res, ...) {
   state <- res@state
-  dbIsValid(res) && isTRUE(state$done) && is.null(state$buffer)
+  dbIsValid(res) && isTRUE(state$done) && length(state$batches) == 0L
 })
 
 setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
@@ -42,35 +45,45 @@ setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
     xql_table_to_data_frame(state$query$schema()$empty_table())
   }
   if (n == 0) {
-    return(if (is.null(state$buffer)) empty() else state$buffer[0L, , drop = FALSE])
+    return(if (length(state$batches)) state$batches[[1L]][0L, , drop = FALSE] else empty())
   }
 
   limit <- if (n == -1) Inf else n
-  # Collect batches and bind once, so draining stays linear in the row count.
-  batches <- list(state$buffer)
-  have <- NROW(state$buffer)
+  # Each batch is stored as soon as it is pulled, so an error in a later pull
+  # loses no rows.
+  have <- sum(vapply(state$batches, nrow, 0L)) - state$offset
   while (!state$done && have < limit) {
-    batch <- xql_pull_batch(state)
-    batches[[length(batches) + 1L]] <- batch
-    have <- have + NROW(batch)
+    have <- have + xql_pull_batch(state)
   }
-  rows <- do.call(rbind, batches)
-  if (is.null(rows)) {
+  if (length(state$batches) == 0L) {
     return(empty())
   }
-  count <- min(limit, nrow(rows))
-  state$buffer <- if (count < nrow(rows)) {
-    rows[-seq_len(count), , drop = FALSE]
+
+  # Slice only the returned rows; a partly read batch keeps an offset instead
+  # of being copied.
+  pieces <- list()
+  while (limit > 0 && length(state$batches)) {
+    batch <- state$batches[[1L]]
+    take <- min(limit, nrow(batch) - state$offset)
+    pieces[[length(pieces) + 1L]] <-
+      batch[state$offset + seq_len(take), , drop = FALSE]
+    limit <- limit - take
+    state$offset <- state$offset + take
+    if (state$offset == nrow(batch)) {
+      state$batches[[1L]] <- NULL
+      state$offset <- 0L
+    }
   }
-  rows <- rows[seq_len(count), , drop = FALSE]
+  rows <- do.call(rbind, pieces)
   rownames(rows) <- NULL
   # Probe one batch ahead so completion is known right after the last row.
-  while (!state$done && is.null(state$buffer)) {
-    state$buffer <- xql_pull_batch(state)
+  while (!state$done && length(state$batches) == 0L) {
+    xql_pull_batch(state)
   }
   rows
 })
 
+# Pulls one batch into `state$batches`; returns its row count.
 xql_pull_batch <- function(state) {
   if (is.null(state$stream)) {
     state$stream <- xql_arrow_stream(state$query)
@@ -79,10 +92,13 @@ xql_pull_batch <- function(state) {
   if (is.null(batch)) {
     xql_close_stream(state)
     state$done <- TRUE
-    return(NULL)
+    return(0L)
   }
   rows <- nanoarrow::convert_array(batch)
-  if (nrow(rows) > 0L) rows
+  if (nrow(rows) > 0L) {
+    state$batches[[length(state$batches) + 1L]] <- rows
+  }
+  nrow(rows)
 }
 
 xql_close_stream <- function(state) {
