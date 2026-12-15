@@ -14,6 +14,9 @@ test_that("bounding boxes validate query, columns, and bounds", {
       expect_error(xql_filter_bbox(grid, "x", "y", bounds, c(10, 20)), "`xlim`")
     }
     expect_error(xql_filter_bbox(grid, "x", "y", c(0, 1), c(20, 10)), "`ylim`")
+    for (bounds in list(NULL, 1, c("6", "1"), c(0, NA))) {
+      expect_error(bbox_filter(grid, "x", "y", bounds, c(10, 20), domain = c(0, 7)), "`xlim`")
+    }
   })
 })
 
