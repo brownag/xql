@@ -165,10 +165,10 @@ test_that("a failed pull loses no rows on retry", {
 
   pull <- xql_pull_batch
   calls <- 0L
-  local_mocked_bindings(xql_pull_batch = function(state) {
+  local_mocked_bindings(xql_pull_batch = function(stream) {
     calls <<- calls + 1L
     if (calls == 2L) stop("pull failed")
-    pull(state)
+    pull(stream)
   })
   expect_error(DBI::dbFetch(res, n = -1), "pull failed")
   expect_equal(sort(DBI::dbFetch(res, n = -1)$v), 0:11 + 0)
@@ -183,10 +183,10 @@ test_that("a failed probe-ahead pull still returns the fetched rows", {
 
   pull <- xql_pull_batch
   calls <- 0L
-  local_mocked_bindings(xql_pull_batch = function(state) {
+  local_mocked_bindings(xql_pull_batch = function(stream) {
     calls <<- calls + 1L
     if (calls == 2L) stop("pull failed")
-    pull(state)
+    pull(stream)
   })
   first <- DBI::dbFetch(res, n = 3)
   expect_equal(nrow(first), 3L)
