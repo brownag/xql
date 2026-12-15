@@ -156,6 +156,28 @@ test_that("clearing mid-stream releases the result", {
   expect_error(DBI::dbFetch(res), "Result is closed")
 })
 
+test_that("dbClearResult drops query and buffer references after post-EOF reads", {
+  conn <- dbi_fixture()
+  on.exit(DBI::dbDisconnect(conn))
+  res <- DBI::dbSendQuery(conn, 'SELECT v, "group" FROM "toy table" ORDER BY i')
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+
+  rows <- DBI::dbFetch(res)
+  expect_true(DBI::dbHasCompleted(res))
+  eof_rows <- DBI::dbFetch(res)
+  expect_identical(eof_rows, rows[0L, , drop = FALSE])
+  expect_named(eof_rows, c("v", "group"))
+  expect_equal(nrow(eof_rows), 0L)
+
+  expect_true(DBI::dbClearResult(res))
+  expect_null(res@state$query)
+  expect_null(res@state$buffer)
+  expect_false(DBI::dbIsValid(res))
+  expect_true(DBI::dbClearResult(res))
+  expect_null(res@state$query)
+  expect_null(res@state$buffer)
+})
+
 test_that("a failed pull loses no rows on retry", {
   conn <- chunked_fixture()
   on.exit(DBI::dbDisconnect(conn))

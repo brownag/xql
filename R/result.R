@@ -14,7 +14,10 @@ setMethod("dbIsValid", "xql_result", function(dbObj, ...) {
 })
 
 setMethod("dbClearResult", "xql_result", function(res, ...) {
-  res@state$buffer$close()
+  if (!is.null(res@state$buffer)) {
+    res@state$buffer$close()
+  }
+  res@state$buffer <- NULL
   res@state$query <- NULL
   TRUE
 })
