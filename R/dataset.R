@@ -16,8 +16,11 @@
 #' @return An `xql_dataset` S3 object wrapping a Python `xarray.Dataset`.
 #' @export
 xql_dataset <- function(..., coords = NULL, dims = NULL, attrs = NULL) {
-  vars <- list(...)
-  if (length(vars) == 0L) {
+  build_xql_dataset(list(...), coords = coords, dims = dims, attrs = attrs)
+}
+
+build_xql_dataset <- function(vars, coords = NULL, dims = NULL, attrs = NULL) {
+  if (!is.list(vars) || length(vars) == 0L) {
     stop("At least one named data variable must be provided.", call. = FALSE)
   }
   var_names <- names(vars)
@@ -39,6 +42,7 @@ xql_dataset <- function(..., coords = NULL, dims = NULL, attrs = NULL) {
     }
   }
 
+  explicit_coords <- if (is.null(coords)) character() else names(coords)
   inferred_coords <- if (is.null(coords)) list() else coords
   data_vars_py <- list()
 
@@ -73,6 +77,13 @@ xql_dataset <- function(..., coords = NULL, dims = NULL, attrs = NULL) {
             d, length(inferred_coords[[d]]), i, nm, shape[[i]]
           ), call. = FALSE)
         }
+        if (!(d %in% explicit_coords) && !is.null(dn) && !is.null(dn[[i]]) &&
+            !identical(inferred_coords[[d]], dn[[i]])) {
+          stop(sprintf(
+            "Inferred coordinate labels for dimension `%s` conflict across variables (at `%s`).",
+            d, nm
+          ), call. = FALSE)
+        }
       } else if (!is.null(dn) && !is.null(dn[[i]])) {
         inferred_coords[[d]] <- dn[[i]]
       }
@@ -86,15 +97,14 @@ xql_dataset <- function(..., coords = NULL, dims = NULL, attrs = NULL) {
   }
 
   xr <- reticulate::import("xarray", convert = FALSE)
-  py_data_vars <- do.call(reticulate::dict, data_vars_py)
+  py_data_vars <- r_list_to_py_dict(data_vars_py)
   py_coords <- if (length(inferred_coords) > 0L) {
-    coord_items <- lapply(inferred_coords, r_array_to_py)
-    do.call(reticulate::dict, coord_items)
+    r_list_to_py_dict(lapply(inferred_coords, r_array_to_py))
   } else {
     NULL
   }
   py_attrs <- if (!is.null(attrs) && length(attrs) > 0L) {
-    do.call(reticulate::dict, attrs)
+    r_list_to_py_dict(attrs)
   } else {
     NULL
   }
@@ -134,10 +144,25 @@ resolve_var_dims <- function(nm, val, rank, dims, coords) {
   ), call. = FALSE)
 }
 
+r_list_to_py_dict <- function(x) {
+  if (length(x) == 0L) {
+    return(reticulate::dict())
+  }
+  reticulate::py_dict(keys = names(x), values = unname(x))
+}
+
 r_array_to_py <- function(x) {
+  if (is.integer(x) && anyNA(x)) {
+    storage.mode(x) <- "double"
+  }
   np <- reticulate::import("numpy", convert = FALSE)
   if (is.null(dim(x))) {
-    np$atleast_1d(np$asarray(reticulate::r_to_py(as.vector(x))))
+    py_val <- if (inherits(x, c("Date", "POSIXt"))) {
+      reticulate::r_to_py(unname(if (inherits(x, "POSIXlt")) as.POSIXct(x) else x))
+    } else {
+      reticulate::r_to_py(as.vector(x))
+    }
+    np$atleast_1d(np$asarray(py_val))
   } else {
     reticulate::r_to_py(x)
   }
@@ -198,17 +223,19 @@ as_xql_dataset.python.builtin.object <- function(x, ...) {
 #' @export
 as_xql_dataset.matrix <- function(x, coords = NULL, dims = NULL, name = "value",
                                   attrs = NULL, ...) {
-  args <- list(coords = coords, dims = dims, attrs = attrs)
-  args[[name]] <- x
-  do.call(xql_dataset, args)
+  if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name)) {
+    stop("`name` must be a single nonempty string.", call. = FALSE)
+  }
+  build_xql_dataset(stats::setNames(list(x), name), coords = coords, dims = dims, attrs = attrs)
 }
 
 #' @export
 as_xql_dataset.array <- function(x, coords = NULL, dims = NULL, name = "value",
                                  attrs = NULL, ...) {
-  args <- list(coords = coords, dims = dims, attrs = attrs)
-  args[[name]] <- x
-  do.call(xql_dataset, args)
+  if (!is.character(name) || length(name) != 1L || is.na(name) || !nzchar(name)) {
+    stop("`name` must be a single nonempty string.", call. = FALSE)
+  }
+  build_xql_dataset(stats::setNames(list(x), name), coords = coords, dims = dims, attrs = attrs)
 }
 
 #' @export
@@ -216,7 +243,7 @@ as_xql_dataset.list <- function(x, coords = NULL, dims = NULL, attrs = NULL, ...
   if (length(x) == 0L || is.null(names(x)) || any(!nzchar(names(x)))) {
     stop("`x` must be a nonempty named list of data variables.", call. = FALSE)
   }
-  do.call(xql_dataset, c(x, list(coords = coords, dims = dims, attrs = attrs)))
+  build_xql_dataset(x, coords = coords, dims = dims, attrs = attrs)
 }
 
 #' @export
@@ -254,7 +281,7 @@ as_xql_dataset.data.frame <- function(x, dims, attrs = NULL, ...) {
     var_list[[col]] <- arr
   }
 
-  do.call(xql_dataset, c(var_list, list(coords = coords, dims = dims, attrs = attrs)))
+  build_xql_dataset(var_list, coords = coords, dims = dims, attrs = attrs)
 }
 
 #' @export
@@ -273,5 +300,5 @@ as_xql_dataset.stars <- function(x, ...) {
     var_names <- paste0("v", seq_along(vars))
     names(vars) <- var_names
   }
-  do.call(xql_dataset, c(vars, list(coords = coords, dims = dims)))
+  build_xql_dataset(vars, coords = coords, dims = dims)
 }

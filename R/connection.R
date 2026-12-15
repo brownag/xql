@@ -76,7 +76,7 @@ xql_register <- function(conn, name, dataset, chunks = NULL) {
         any(!nzchar(names(chunks)))) {
       stop("`chunks` must be a named list or integer vector.", call. = FALSE)
     }
-    py_chunks <- do.call(reticulate::dict, as.list(lapply(chunks, as.integer)))
+    py_chunks <- r_list_to_py_dict(lapply(as.list(chunks), as.integer))
     conn@state$context$from_dataset(name, py_dataset, chunks = py_chunks)
   }
   invisible(conn)

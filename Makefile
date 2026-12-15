@@ -20,7 +20,7 @@ build: ## Build the R source package tarball
 	$(R) CMD build .
 
 check: build ## Build and run R CMD check on the source tarball
-	@tarball=$$(ls -t xql_*.tar.gz | head -n 1); \
+	@tarball=$$($(RSCRIPT) -e 'd <- read.dcf("DESCRIPTION"); cat(sprintf("%s_%s.tar.gz", d[1, "Package"], d[1, "Version"]))'); \
 	$(R) CMD check --no-manual "$$tarball"
 
 test: ## Run unit tests (set XQL_RUN_PYTHON_TESTS=true for Python tests)

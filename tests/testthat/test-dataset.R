@@ -114,3 +114,138 @@ test_that("as_xql_dataset coerces stars objects", {
   res <- DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM from_stars")
   expect_equal(as.integer(res$n), 4L)
 })
+
+test_that("conflicting inferred dimnames error while explicit coords override", {
+  m1 <- matrix(1:4, nrow = 2, dimnames = list(y = c("a", "b"), x = c("c", "d")))
+  m2 <- matrix(5:8, nrow = 2, dimnames = list(y = c("a", "z"), x = c("c", "d")))
+  expect_error(
+    xql_dataset(v1 = m1, v2 = m2),
+    "Inferred coordinate labels for dimension `y` conflict"
+  )
+
+  skip_if_no_xql()
+  ds <- xql_dataset(v1 = m1, v2 = m2, coords = list(y = c("r1", "r2")))
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn), add = TRUE)
+
+  xql_register(conn, "override_coords", ds)
+  res <- DBI::dbGetQuery(
+    conn,
+    "SELECT y, x, v1, v2 FROM override_coords ORDER BY y, x"
+  )
+  expect_equal(res$y, c("r1", "r1", "r2", "r2"))
+  expect_equal(res$x, c("c", "d", "c", "d"))
+  expect_equal(res$v1, c(1L, 3L, 2L, 4L))
+  expect_equal(res$v2, c(5L, 7L, 6L, 8L))
+})
+
+test_that("attrs and chunks preserve keys named convert or xr", {
+  skip_if_no_xql()
+
+  ds <- xql_dataset(
+    v = matrix(1:4, nrow = 2),
+    coords = list(y = 1:2, convert = 1:2),
+    attrs = list(convert = TRUE, xr = "ok")
+  )
+  attrs_r <- reticulate::py_to_r(ds$py$attrs)
+  expect_identical(attrs_r[["convert"]], TRUE)
+  expect_identical(attrs_r[["xr"]], "ok")
+
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn), add = TRUE)
+
+  xql_register(conn, "chunked_convert", ds, chunks = list(convert = 1L))
+  res <- DBI::dbGetQuery(conn, "SELECT COUNT(*) AS n FROM chunked_convert")
+  expect_equal(as.integer(res$n), 4L)
+})
+
+test_that("Date and POSIXt coordinates preserve temporal types", {
+  skip_if_no_xql()
+
+  dates <- as.Date(c("2024-01-01", "2024-01-02"))
+  ds <- xql_dataset(
+    v = c(10, 20),
+    coords = list(date = dates)
+  )
+  ds1 <- xql_dataset(
+    v = matrix(c(1, 2), nrow = 1),
+    coords = list(date = dates[1], x = 1:2)
+  )
+
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn), add = TRUE)
+
+  xql_register(conn, "daily", ds)
+  res <- DBI::dbGetQuery(conn, "SELECT date, v FROM daily ORDER BY date")
+  expect_s3_class(res$date, "Date")
+  expect_equal(res$date, dates)
+  expect_equal(res$v, c(10, 20))
+
+  xql_register(conn, "single_day", ds1)
+  res1 <- DBI::dbGetQuery(conn, "SELECT date, x, v FROM single_day ORDER BY x")
+  expect_s3_class(res1$date, "Date")
+  expect_equal(res1$date, rep(dates[1], 2))
+  expect_equal(res1$v, c(1, 2))
+
+  times <- as.POSIXct(c("2024-01-01 00:00:00", "2024-01-01 12:00:00"), tz = "UTC")
+  ds_t <- xql_dataset(v = c(1, 2), coords = list(time = times))
+  xql_register(conn, "hourly", ds_t)
+  res_t <- DBI::dbGetQuery(conn, "SELECT time, v FROM hourly ORDER BY time")
+  expect_s3_class(res_t$time, "POSIXct")
+  expect_equal(as.numeric(res_t$time), as.numeric(times))
+})
+
+test_that("sparse integer data frames map missing cells to SQL NULL while dense integers stay integer", {
+  skip_if_no_xql()
+
+  df_sparse <- data.frame(
+    y = c(1L, 1L, 2L),
+    x = c(1L, 2L, 1L),
+    v = c(10L, 20L, 30L)
+  )
+  ds_sparse <- as_xql_dataset(df_sparse, dims = c("y", "x"))
+
+  df_dense <- data.frame(
+    y = c(1L, 1L, 2L, 2L),
+    x = c(1L, 2L, 1L, 2L),
+    v = c(10L, 20L, 30L, 40L)
+  )
+  ds_dense <- as_xql_dataset(df_dense, dims = c("y", "x"))
+  expect_match(reticulate::py_to_r(reticulate::import_builtins(convert = TRUE)$str(ds_dense$py$data_vars[["v"]]$dtype)), "int")
+
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn), add = TRUE)
+
+  xql_register(conn, "sparse_int", ds_sparse)
+  counts <- DBI::dbGetQuery(
+    conn,
+    "SELECT COUNT(*) AS n_rows, COUNT(v) AS n_non_null, SUM(CASE WHEN v IS NULL THEN 1 ELSE 0 END) AS n_null FROM sparse_int"
+  )
+  expect_equal(as.integer(counts$n_rows), 4L)
+  expect_equal(as.integer(counts$n_non_null), 3L)
+  expect_equal(as.integer(counts$n_null), 1L)
+})
+
+test_that("as_xql_dataset handles variables named coords, dims, or attrs", {
+  skip_if_no_xql()
+
+  ds_list <- as_xql_dataset(list(coords = 1:2, dims = 3:4), dims = "x")
+  ds_mat <- as_xql_dataset(matrix(1:4, nrow = 2), dims = c("y", "x"), name = "coords")
+  ds_arr <- as_xql_dataset(array(1:4, dim = c(2, 2)), dims = c("y", "x"), name = "coords")
+
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn), add = TRUE)
+
+  xql_register(conn, "list_reserved", ds_list)
+  res_list <- DBI::dbGetQuery(conn, "SELECT x, coords, dims FROM list_reserved ORDER BY x")
+  expect_equal(res_list$coords, c(1L, 2L))
+  expect_equal(res_list$dims, c(3L, 4L))
+
+  xql_register(conn, "mat_reserved", ds_mat)
+  res_mat <- DBI::dbGetQuery(conn, "SELECT coords FROM mat_reserved ORDER BY y, x")
+  expect_equal(res_mat$coords, c(1L, 3L, 2L, 4L))
+
+  xql_register(conn, "arr_reserved", ds_arr)
+  res_arr <- DBI::dbGetQuery(conn, "SELECT coords FROM arr_reserved ORDER BY y, x")
+  expect_equal(res_arr$coords, c(1L, 3L, 2L, 4L))
+})
