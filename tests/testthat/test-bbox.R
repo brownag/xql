@@ -108,3 +108,47 @@ test_that("fractional bounds stay inclusive on floating axes", {
     expect_equal(unique(as.numeric(rows$xf)), c(0.5, 1))
   })
 })
+
+test_that("whole integer-axis bounds beyond int32 render as integer literals", {
+  skip_if_no_xql()
+  with_pruning_fixture(function(grid, counter) {
+    sql <- function(xlim) {
+      as.character(dbplyr::sql_render(
+        xql_filter_bbox(grid, "x", "y", xlim, c(10, 30))
+      ))
+    }
+    big <- sql(c(3e9 + 0.5, 3e9 + 3))
+    expect_match(big, '"x" >= 3000000001', fixed = TRUE)
+    expect_match(big, '"x" <= 3000000003', fixed = TRUE)
+    expect_no_match(big, "3e+09|3000000001\\.0")
+    expect_match(sql(c(1, 2^60)), "1152921504606846976.0", fixed = TRUE)
+  }, x_offset = 3e9)
+})
+
+test_that("integer bounds beyond int32 still prune value reads", {
+  skip_if_no_xql()
+  with_pruning_fixture(function(grid, counter) {
+    reads <- function(q) {
+      counter$reset()
+      dplyr::collect(dplyr::select(q, value))
+      counter$count()
+    }
+    bounded <- xql_filter_bbox(grid, "x", "y", 3e9 + c(2, 3), c(10, 30))
+    expect_equal(
+      as.numeric(dplyr::collect(dplyr::arrange(bounded, x, y))$x),
+      3e9 + rep(2:3, each = 3)
+    )
+    expect_equal(reads(grid), 4L)
+    expect_equal(reads(bounded), 1L)
+  }, x_offset = 3e9)
+})
+
+test_that("wrapped fractional bounds on an integer axis snap on both sides", {
+  skip_if_no_xql()
+  with_pruning_fixture(function(grid, counter) {
+    sql <- as.character(dbplyr::sql_render(
+      xql_filter_longitude_bbox(grid, "x", "y", c(5.5, 1.5), c(10, 30), c(0, 7))
+    ))
+    expect_match(sql, '"x" >= 6 OR "x" <= 1', fixed = TRUE)
+  })
+})

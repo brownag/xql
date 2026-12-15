@@ -7,3 +7,5 @@
 ^tools$
 ^requirements-python\.txt$
 ^README\.Rmd$
+^\.[^/]*$
+^ci$

@@ -10,18 +10,11 @@
 #' @return A `stars` object.
 #' @export
 xql_as_stars <- function(x) {
-  if (!inherits(x, "tbl_xql_connection")) {
-    stop("`x` must be a lazy xql table.", call. = FALSE)
-  }
   xql_query_to_stars(x)
 }
 
 xql_query_to_stars <- function(x) {
-  conn <- dbplyr::remote_con(x)
-  sql <- as.character(dbplyr::remote_query(x))
-  result <- DBI::dbSendQuery(conn, sql)
-  on.exit(DBI::dbClearResult(result))
-  xql_dataset_to_stars(result@state$query$to_dataset())
+  xql_dataset_to_stars(xql_query_dataframe(x)$to_dataset())
 }
 
 xql_dataset_to_stars <- function(ds) {

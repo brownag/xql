@@ -11,10 +11,7 @@ xql_arrow_stream <- function(producer) {
 }
 
 xql_as_nanoarrow_array_stream <- function(query) {
-  conn <- dbplyr::remote_con(query)
-  result <- DBI::dbSendQuery(conn, as.character(dbplyr::sql_render(query)))
-  on.exit(DBI::dbClearResult(result))
-  xql_arrow_stream(result@state$query)
+  xql_arrow_stream(xql_query_dataframe(query))
 }
 
 xql_as_arrow_table <- function(query) {

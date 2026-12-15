@@ -11,27 +11,43 @@
 #' @return A filtered lazy xql table.
 #' @export
 xql_filter_bbox <- function(x, x_col, y_col, xlim, ylim) {
-  bbox_validate(x, x_col, y_col, xlim, ylim)
+  bbox_filter(x, x_col, y_col, xlim, ylim)
+}
+
+# Shared builder. With `domain`, an `xlim` whose lower bound exceeds its upper
+# wraps and selects the union [xlim[1], domain[2]] and [domain[1], xlim[2]].
+bbox_filter <- function(x, x_col, y_col, xlim, ylim, domain = NULL) {
+  wrapped <- !is.null(domain) && xlim[[1L]] > xlim[[2L]]
+  bbox_validate(x, x_col, y_col, xlim, ylim, wrapped)
 
   integer <- bbox_integer_axes(x, c(x_col, y_col))
-  xlim <- bbox_sql_bounds(xlim, integer[[1L]])
   ylim <- bbox_sql_bounds(ylim, integer[[2L]])
-  dplyr::filter(
-    x,
-    !!dplyr::sym(x_col) >= !!xlim[[1L]],
-    !!dplyr::sym(x_col) <= !!xlim[[2L]],
-    !!dplyr::sym(y_col) >= !!ylim[[1L]],
-    !!dplyr::sym(y_col) <= !!ylim[[2L]]
-  )
+  xcol <- dplyr::sym(x_col)
+  ycol <- dplyr::sym(y_col)
+  if (wrapped) {
+    lo <- bbox_sql_bounds(c(xlim[[1L]], domain[[2L]]), integer[[1L]])
+    hi <- bbox_sql_bounds(c(domain[[1L]], xlim[[2L]]), integer[[1L]])
+    dplyr::filter(
+      x,
+      !!xcol >= !!lo[[1L]] | !!xcol <= !!hi[[2L]],
+      !!ycol >= !!ylim[[1L]],
+      !!ycol <= !!ylim[[2L]]
+    )
+  } else {
+    xlim <- bbox_sql_bounds(xlim, integer[[1L]])
+    dplyr::filter(
+      x,
+      !!xcol >= !!xlim[[1L]],
+      !!xcol <= !!xlim[[2L]],
+      !!ycol >= !!ylim[[1L]],
+      !!ycol <= !!ylim[[2L]]
+    )
+  }
 }
 
 # Integer axes are identified from the Arrow schema of a zero-row query, so no
-# source values are read. Without nanoarrow, no axis is treated as integer.
+# source values are read.
 bbox_integer_axes <- function(x, cols) {
-  none <- rep(FALSE, length(cols))
-  if (!requireNamespace("nanoarrow", quietly = TRUE)) {
-    return(none)
-  }
   probe <- utils::head(dplyr::select(x, dplyr::all_of(cols)), 0L)
   stream <- xql_as_nanoarrow_array_stream(probe)
   on.exit(nanoarrow::nanoarrow_pointer_release(stream))
@@ -45,17 +61,25 @@ bbox_sql_bounds <- function(bounds, integer = FALSE) {
   # casting the column, which can prevent source chunk pruning. Only integer
   # axes are snapped inward (ceiling lower, floor upper); an interval without
   # an integer yields contradictory bounds and so an empty result.
-  # ponytail: bounds beyond int32 are emitted unsnapped as doubles.
+  # ponytail: integer-axis bounds beyond 2^53 are emitted unsnapped as doubles.
   if (integer) {
     bounds <- c(ceiling(bounds[[1L]]), floor(bounds[[2L]]))
   }
-  whole <- bounds == trunc(bounds) & abs(bounds) <= .Machine$integer.max
+  whole <- bounds == trunc(bounds)
   literals <- as.list(bounds)
-  literals[whole] <- as.list(as.integer(bounds[whole]))
+  if (integer) {
+    exact <- whole & abs(bounds) <= 2^53
+    literals[exact] <- lapply(bounds[exact], function(b) {
+      dbplyr::sql(format(b, scientific = FALSE))
+    })
+  } else {
+    small <- whole & abs(bounds) <= .Machine$integer.max
+    literals[small] <- as.list(as.integer(bounds[small]))
+  }
   literals
 }
 
-bbox_validate <- function(x, x_col, y_col, xlim, ylim) {
+bbox_validate <- function(x, x_col, y_col, xlim, ylim, wrapped = FALSE) {
   if (!inherits(x, "tbl_xql_connection")) {
     stop("`x` must be a lazy xql table.", call. = FALSE)
   }
@@ -78,7 +102,8 @@ bbox_validate <- function(x, x_col, y_col, xlim, ylim) {
   for (arg in c("xlim", "ylim")) {
     bounds <- get(arg, inherits = FALSE)
     if (!is.vector(bounds, mode = "numeric") || length(bounds) != 2L ||
-        !all(is.finite(bounds)) || bounds[[1L]] > bounds[[2L]]) {
+        !all(is.finite(bounds)) ||
+        (bounds[[1L]] > bounds[[2L]] && !(wrapped && arg == "xlim"))) {
       stop("`", arg, "` must contain finite numeric bounds in lower-to-upper order.",
            call. = FALSE)
     }

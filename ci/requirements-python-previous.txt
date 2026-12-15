@@ -1,0 +1,9 @@
+# Python environment verified with the R integration tests (CPython 3.12).
+xarray-sql==0.8.0
+datafusion==55.0.0
+pyarrow==26.0.1
+xarray==2025.7.0
+numpy==2.3.1
+pandas==2.3.0
+netCDF4==1.7.2
+dask==2025.5.1
