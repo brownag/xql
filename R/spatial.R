@@ -50,8 +50,7 @@ xql_filter_spatial <- function(x, x_col, y_col, polygon) {
                              as.numeric(bounds[c("xmin", "xmax")]),
                              as.numeric(bounds[c("ymin", "ymax")]))
   axes <- c(x_col, y_col)
-  # Inherited chunking can fail during coordinate discovery on filtered grids.
-  ds <- xql_query_dataframe(bounded)$to_dataset(chunks = NULL)
+  ds <- xql_query_to_dataset(bounded)
   py <- reticulate::import_builtins(convert = FALSE)
   sizes <- reticulate::py_to_r(py$dict(ds$sizes))
   if (!all(axes %in% names(sizes))) {
@@ -64,16 +63,8 @@ xql_filter_spatial <- function(x, x_col, y_col, polygon) {
   grid <- xql_dataset_to_stars(ds)
   axis_positions <- match(axes, names(dim(grid)))
   centers <- lapply(axes, function(axis) {
-    as.vector(reticulate::py_to_r(ds$coords[[axis]]$values))
+    stars::st_get_dimension_values(grid, axis, center = TRUE)
   })
-  # Interval midpoints can shift on irregular or unordered coordinates.
-  for (i in seq_along(axes)) {
-    axis <- axes[[i]]
-    reported <- stars::st_get_dimension_values(grid, axis, center = TRUE)
-    if (!isTRUE(all.equal(reported, centers[[i]]))) {
-      grid <- stars::st_set_dimensions(grid, axis, values = centers[[i]], point = TRUE)
-    }
-  }
   points <- expand.grid(x = centers[[1L]], y = centers[[2L]], KEEP.OUT.ATTRS = FALSE)
   points <- sf::st_as_sf(points, coords = c("x", "y"))
   inside <- lengths(sf::st_intersects(points, polygon)) > 0L

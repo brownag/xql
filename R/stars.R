@@ -13,8 +13,13 @@ xql_as_stars <- function(x) {
   xql_query_to_stars(x)
 }
 
+xql_query_to_dataset <- function(x) {
+  # Inherited chunking can fail during coordinate discovery on filtered grids.
+  xql_query_dataframe(x)$to_dataset(chunks = NULL)
+}
+
 xql_query_to_stars <- function(x) {
-  xql_dataset_to_stars(xql_query_dataframe(x)$to_dataset())
+  xql_dataset_to_stars(xql_query_to_dataset(x))
 }
 
 xql_dataset_to_stars <- function(ds) {
@@ -65,5 +70,14 @@ xql_dataset_to_stars <- function(ds) {
     c(coordinates, list(.raster = raster_axes, cell_midpoints = TRUE))
   )
   names(dimensions) <- axes
-  stars::st_as_stars(stats::setNames(list(values), variable), dimensions = dimensions)
+  grid <- stars::st_as_stars(stats::setNames(list(values), variable), dimensions = dimensions)
+  # Interval midpoints can shift on irregular or unordered coordinates.
+  for (i in seq_along(axes)) {
+    axis <- axes[[i]]
+    reported <- stars::st_get_dimension_values(grid, axis, center = TRUE)
+    if (!isTRUE(all.equal(reported, coordinates[[i]]))) {
+      grid <- stars::st_set_dimensions(grid, axis, values = coordinates[[i]], point = TRUE)
+    }
+  }
+  grid
 }
