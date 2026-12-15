@@ -14,6 +14,7 @@ Creates a DataFusion context using \code{xarray_sql} in the Python environment
 selected by reticulate. Python is initialized when this function is called.
 }
 \details{
-The connection supports read queries through DBI and dbplyr. Query rows
-are materialized in memory on the first fetch that requests rows.
+The connection supports read queries through DBI and dbplyr. \code{DBI::dbFetch()}
+pulls incrementally from one Arrow stream, buffering batches as needed and
+probing one batch ahead.
 }
