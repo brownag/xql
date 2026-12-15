@@ -4,20 +4,25 @@
 \alias{xql_register}
 \title{Register an xarray Dataset}
 \usage{
-xql_register(conn, name, dataset)
+xql_register(conn, name, dataset, chunks = NULL)
 }
 \arguments{
 \item{conn}{A connection from \code{\link[=xql_connect]{xql_connect()}}.}
 
 \item{name}{A single lowercase table or schema name without \code{.}.}
 
-\item{dataset}{An existing Python \code{xarray.Dataset}.}
+\item{dataset}{An \code{xql_dataset}, a Python \code{xarray.Dataset}, or an object
+coercible via \code{\link[=as_xql_dataset]{as_xql_dataset()}}.}
+
+\item{chunks}{Optional named list or integer vector of chunk sizes per
+dimension (for example \code{list(x = 2L)}).}
 }
 \value{
 \code{conn}, invisibly.
 }
 \description{
-Registers a Python Dataset with the connection's DataFusion context.
+Registers an \code{xql_dataset}, a Python \code{xarray.Dataset}, or any R object
+coercible via \code{\link[=as_xql_dataset]{as_xql_dataset()}} with the connection's DataFusion context.
 Datasets whose variables share the same dimensions are registered as a
 single table. Otherwise, xarray-sql registers a schema containing one
 table per dimension group.

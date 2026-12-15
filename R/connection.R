@@ -3,8 +3,9 @@
 #' Creates a DataFusion context using `xarray_sql` in the Python environment
 #' selected by reticulate. Python is initialized when this function is called.
 #'
-#' The connection supports read queries through DBI and dbplyr. Query rows
-#' are materialized in memory on the first fetch that requests rows.
+#' The connection supports read queries through DBI and dbplyr. `DBI::dbFetch()`
+#' pulls incrementally from one Arrow stream, buffering batches as needed and
+#' probing one batch ahead.
 #'
 #' @return An xarray-sql DBI connection. Close it with [DBI::dbDisconnect()].
 #' @import DBI
@@ -31,17 +32,21 @@ setMethod("dbDisconnect", "xql_connection", function(conn, ...) {
 
 #' Register an xarray Dataset
 #'
-#' Registers a Python Dataset with the connection's DataFusion context.
+#' Registers an `xql_dataset`, a Python `xarray.Dataset`, or any R object
+#' coercible via [as_xql_dataset()] with the connection's DataFusion context.
 #' Datasets whose variables share the same dimensions are registered as a
 #' single table. Otherwise, xarray-sql registers a schema containing one
 #' table per dimension group.
 #'
 #' @param conn A connection from [xql_connect()].
 #' @param name A single lowercase table or schema name without `.`.
-#' @param dataset An existing Python `xarray.Dataset`.
+#' @param dataset An `xql_dataset`, a Python `xarray.Dataset`, or an object
+#'   coercible via [as_xql_dataset()].
+#' @param chunks Optional named list or integer vector of chunk sizes per
+#'   dimension (for example `list(x = 2L)`).
 #' @return `conn`, invisibly.
 #' @export
-xql_register <- function(conn, name, dataset) {
+xql_register <- function(conn, name, dataset, chunks = NULL) {
   if (!dbIsValid(conn)) {
     stop("Connection is closed.", call. = FALSE)
   }
@@ -57,6 +62,22 @@ xql_register <- function(conn, name, dataset) {
     stop("`name` must be lowercase; DataFusion folds registered names to lowercase.",
          call. = FALSE)
   }
-  conn@state$context$from_dataset(name, dataset)
+  py_dataset <- if (inherits(dataset, "xql_dataset")) {
+    dataset$py
+  } else if (inherits(dataset, "python.builtin.object")) {
+    dataset
+  } else {
+    as_xql_dataset(dataset)$py
+  }
+  if (is.null(chunks)) {
+    conn@state$context$from_dataset(name, py_dataset)
+  } else {
+    if ((!is.list(chunks) && !is.numeric(chunks)) || is.null(names(chunks)) ||
+        any(!nzchar(names(chunks)))) {
+      stop("`chunks` must be a named list or integer vector.", call. = FALSE)
+    }
+    py_chunks <- r_list_to_py_dict(lapply(as.list(chunks), as.integer))
+    conn@state$context$from_dataset(name, py_dataset, chunks = py_chunks)
+  }
   invisible(conn)
 }

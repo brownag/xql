@@ -77,22 +77,19 @@ start below reuses this connection.
 
 ## Quick start
 
-This example writes a small NetCDF file and queries it:
+This example creates a small in-memory dataset and queries it:
 
 ``` r
 library(dplyr)
 
 # A 2 x 3 grid with dimensions y and x and one variable, v
-path <- tempfile(fileext = ".nc")
-dataset <- reticulate::py_eval(
-  "__import__('xarray').Dataset(
-     {'v': (('y', 'x'), [[11, 12, 13], [21, 22, 23]])},
-     coords={'y': [10, 20], 'x': [100, 120, 140]})",
-  convert = FALSE
+ds <- xql_dataset(
+  v = matrix(c(11L, 12L, 13L, 21L, 22L, 23L), nrow = 2, byrow = TRUE),
+  coords = list(y = c(10L, 20L), x = c(100L, 120L, 140L))
 )
-invisible(dataset$to_netcdf(path, engine = "netcdf4"))
 
-grid <- xql_open(conn, path, name = "grid")
+xql_register(conn, "grid", ds)
+grid <- tbl(conn, "grid")
 
 query <- grid |>
   filter(x >= 120L) |>
@@ -101,17 +98,17 @@ query <- grid |>
 collect(query)
 #> # A tibble: 4 × 3
 #>       y     x     v
-#>   <dbl> <dbl> <dbl>
+#>   <dbl> <dbl> <int>
 #> 1    10   120    12
 #> 2    10   140    13
 #> 3    20   120    22
 #> 4    20   140    23
 ```
 
-`xql_open()` returns a lazy `dplyr` table. Nothing is read until you
-call `collect()` or another function that materializes results. Keep the
-connection open and the file in place while you query it; the examples
-below reuse `conn`, `grid`, and `query`.
+`tbl(conn, "grid")` returns a lazy `dplyr` table. Nothing is read until
+you call `collect()` or another function that materializes results. Keep
+the connection open while you query it; the examples below reuse `conn`,
+`grid`, and `query`.
 
 > **Tip:** compare integer coordinates with integer literals, as in
 > `x >= 120L`. With `x >= 120`, the engine converts the column to a
@@ -124,8 +121,13 @@ below reuse `conn`, `grid`, and `query`.
 
 - **NetCDF files:** `xql_open(conn, path, name = NULL)`. All data
   variables must share the same ordered dimensions.
+- **R arrays, matrices, data frames, or `stars` grids:** build a dataset
+  with `xql_dataset()` or `as_xql_dataset()`, then register it with
+  `xql_register(conn, name, dataset, chunks = NULL)` and query it via
+  `dplyr::tbl(conn, name)`.
 - **xarray Datasets** already in Python, such as Zarr stores or remote
-  data opened with xarray: `xql_register(conn, name, dataset)`, then
+  data opened with xarray:
+  `xql_register(conn, name, dataset, chunks = NULL)`, then
   `dplyr::tbl(conn, name)`.
 
 ### Query with dplyr or SQL
@@ -180,18 +182,16 @@ xql_filter_bbox(query, "x", "y", xlim = c(110, 140), ylim = c(10, 20))
 #> # Database:   xql_connection
 #> # Ordered by: y, x
 #>       y     x     v
-#>   <dbl> <dbl> <dbl>
+#>   <dbl> <dbl> <int>
 #> 1    10   120    12
 #> 2    10   140    13
 #> 3    20   120    22
 #> 4    20   140    23
 
 # Longitude range that crosses the seam of a 0-360 grid
-lonlat <- reticulate::py_eval(
-  "__import__('xarray').Dataset(
-     {'t': (('lat', 'lon'), [[1, 2, 3, 4]])},
-     coords={'lat': [0], 'lon': [0, 5, 180, 355]})",
-  convert = FALSE
+lonlat <- xql_dataset(
+  t = matrix(1:4, nrow = 1),
+  coords = list(lat = 0L, lon = c(0L, 5L, 180L, 355L))
 )
 xql_register(conn, "lonlat", lonlat)
 tbl(conn, "lonlat") |>
@@ -201,7 +201,7 @@ tbl(conn, "lonlat") |>
   collect()
 #> # A tibble: 3 × 3
 #>     lat   lon     t
-#>   <dbl> <dbl> <dbl>
+#>   <dbl> <dbl> <int>
 #> 1     0     0     1
 #> 2     0     5     2
 #> 3     0   355     4
@@ -243,12 +243,11 @@ cat(xql_explain(query)$plan[1])
 #>     TableScan: grid projection=[y, x, v], partial_filters=[grid.x >= Int64(120)]
 ```
 
-When you are done, close the connection and remove the file:
+When you are done, close the connection:
 
 ``` r
 DBI::dbDisconnect(conn)
 #> [1] TRUE
-unlink(path)
 ```
 
 ## Limitations
