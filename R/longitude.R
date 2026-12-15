@@ -21,15 +21,11 @@
 #' @return A filtered lazy xql table.
 #' @export
 xql_filter_longitude_bbox <- function(x, lon_col, lat_col, lonlim, latlim, domain) {
-  if (!inherits(x, "tbl_xql_connection")) {
-    stop("`x` must be a lazy xql table.", call. = FALSE)
-  }
-  ok <- function(b) is.vector(b, mode = "numeric") && length(b) == 2L && all(is.finite(b))
-  if (!ok(domain) || domain[[1L]] >= domain[[2L]]) {
-    stop("`domain` must contain finite numeric bounds in increasing order.", call. = FALSE)
-  }
-  if (!ok(lonlim) || any(lonlim < domain[[1L]] | lonlim > domain[[2L]])) {
-    stop("`lonlim` must contain finite numeric bounds within `domain`.", call. = FALSE)
-  }
-  bbox_filter(x, lon_col, lat_col, lonlim, latlim, domain)
+  bbox_filter(
+    x, lon_col, lat_col, lonlim, latlim,
+    domain = domain,
+    require_domain = TRUE,
+    arg_names = c(x_col = "lon_col", y_col = "lat_col",
+                  xlim = "lonlim", ylim = "latlim")
+  )
 }
