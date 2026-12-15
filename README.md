@@ -1,6 +1,8 @@
 xql
 ================
 
+[![check](https://github.com/brownag/xql/actions/workflows/check.yaml/badge.svg)](https://github.com/brownag/xql/actions/workflows/check.yaml)
+
 `xql` lets you query labeled multidimensional arrays (NetCDF files and
 [xarray](https://xarray.dev) Datasets) from R with `dplyr` verbs or SQL.
 It is an R interface to the Python package
