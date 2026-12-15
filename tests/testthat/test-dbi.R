@@ -156,6 +156,28 @@ test_that("clearing mid-stream releases the result", {
   expect_error(DBI::dbFetch(res), "Result is closed")
 })
 
+test_that("dbClearResult drops query and buffer references after post-EOF reads", {
+  conn <- dbi_fixture()
+  on.exit(DBI::dbDisconnect(conn))
+  res <- DBI::dbSendQuery(conn, 'SELECT v, "group" FROM "toy table" ORDER BY i')
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+
+  rows <- DBI::dbFetch(res)
+  expect_true(DBI::dbHasCompleted(res))
+  eof_rows <- DBI::dbFetch(res)
+  expect_identical(eof_rows, rows[0L, , drop = FALSE])
+  expect_named(eof_rows, c("v", "group"))
+  expect_equal(nrow(eof_rows), 0L)
+
+  expect_true(DBI::dbClearResult(res))
+  expect_null(res@state$query)
+  expect_null(res@state$buffer)
+  expect_false(DBI::dbIsValid(res))
+  expect_true(DBI::dbClearResult(res))
+  expect_null(res@state$query)
+  expect_null(res@state$buffer)
+})
+
 test_that("a failed pull loses no rows on retry", {
   conn <- chunked_fixture()
   on.exit(DBI::dbDisconnect(conn))
@@ -165,10 +187,10 @@ test_that("a failed pull loses no rows on retry", {
 
   pull <- xql_pull_batch
   calls <- 0L
-  local_mocked_bindings(xql_pull_batch = function(state) {
+  local_mocked_bindings(xql_pull_batch = function(stream) {
     calls <<- calls + 1L
     if (calls == 2L) stop("pull failed")
-    pull(state)
+    pull(stream)
   })
   expect_error(DBI::dbFetch(res, n = -1), "pull failed")
   expect_equal(sort(DBI::dbFetch(res, n = -1)$v), 0:11 + 0)
@@ -183,10 +205,10 @@ test_that("a failed probe-ahead pull still returns the fetched rows", {
 
   pull <- xql_pull_batch
   calls <- 0L
-  local_mocked_bindings(xql_pull_batch = function(state) {
+  local_mocked_bindings(xql_pull_batch = function(stream) {
     calls <<- calls + 1L
     if (calls == 2L) stop("pull failed")
-    pull(state)
+    pull(stream)
   })
   first <- DBI::dbFetch(res, n = 3)
   expect_equal(nrow(first), 3L)
