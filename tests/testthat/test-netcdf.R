@@ -14,7 +14,7 @@ test_that("a local NetCDF file remains queryable after opening", {
   on.exit(DBI::dbDisconnect(conn), add = TRUE, after = FALSE)
   expect_error(
     xql_open(conn, paste0(path, ".missing")),
-    "existing local NetCDF file"
+    "existing local file or Zarr store"
   )
   expect_error(xql_open(conn, path, name = "a.b"), "without dots")
   tbl <- xql_open(conn, path)

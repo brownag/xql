@@ -49,7 +49,7 @@ connecting:
 
 ```{r}
 reticulate::py_require(
-  c("xarray-sql==0.8.0", "netCDF4", "dask"),
+  c("xarray-sql==0.8.0", "netCDF4", "dask", "zarr"),
   python_version = "3.12"
 )
 ```
@@ -70,7 +70,7 @@ and
 ```{r}
 library(xql)
 conn <- xql_connect()
-all(vapply(c("xarray_sql", "netCDF4", "dask"), reticulate::py_module_available, NA))
+all(vapply(c("xarray_sql", "netCDF4", "dask", "zarr"), reticulate::py_module_available, NA))
 ```
 
 This should print `TRUE`. If it prints `FALSE`, reticulate chose another

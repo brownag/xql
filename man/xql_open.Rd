@@ -2,14 +2,14 @@
 % Please edit documentation in R/open.R
 \name{xql_open}
 \alias{xql_open}
-\title{Open a local NetCDF file as a lazy table}
+\title{Open a local NetCDF file or Zarr store as a lazy table}
 \usage{
 xql_open(conn, path, name = NULL)
 }
 \arguments{
 \item{conn}{A connection from \code{\link[=xql_connect]{xql_connect()}}.}
 
-\item{path}{Path to a local NetCDF file.}
+\item{path}{Path to a local NetCDF file or local Zarr store directory.}
 
 \item{name}{Table name; must not contain \code{.}. Defaults to the filename
 without its final extension, with each character outside \verb{[A-Za-z0-9_]}
@@ -19,7 +19,8 @@ replaced by \verb{_}, then lowercased.}
 A lazy dbplyr table.
 }
 \description{
-Opens a local file with Python xarray and registers it with the connection.
+Opens a local NetCDF file or local Zarr directory with Python xarray and
+registers it with the connection.
 All data variables must share the same dimensions in the same order.
-Keep the file available and the connection open while querying the table.
+Keep the source available and the connection open while querying the table.
 }

@@ -44,7 +44,7 @@ session, before connecting:
 
 ``` r
 reticulate::py_require(
-  c("xarray-sql==0.8.0", "netCDF4", "dask"),
+  c("xarray-sql==0.8.0", "netCDF4", "dask", "zarr"),
   python_version = "3.12"
 )
 ```
@@ -65,7 +65,7 @@ packages](https://rstudio.github.io/reticulate/articles/python_packages.html).
 ``` r
 library(xql)
 conn <- xql_connect()
-all(vapply(c("xarray_sql", "netCDF4", "dask"), reticulate::py_module_available, NA))
+all(vapply(c("xarray_sql", "netCDF4", "dask", "zarr"), reticulate::py_module_available, NA))
 #> [1] TRUE
 ```
 
