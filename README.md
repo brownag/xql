@@ -16,7 +16,7 @@ filters on coordinates can skip chunks of the source data that cannot
 match, so you read only the part of a large array that you need.
 
 > **Status:** experimental. The interface may change, and it is tested
-> on Linux with Python 3.12.
+> on Linux with Python 3.12 and 3.15.
 
 ## Installation
 
@@ -254,7 +254,7 @@ DBI::dbDisconnect(conn)
 
 ## Limitations
 
-- Experimental and tested only on Linux with Python 3.12.
+- Experimental and tested only on Linux with Python 3.12 and 3.15.
 - Curvilinear grids and CF metadata (for example CRS or units) are not
   carried into R results.
 - Polygon masks run in R after a bounding-box query. The engine does not
