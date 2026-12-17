@@ -4,19 +4,18 @@ Agent and repository conventions are in [AGENTS.md](../AGENTS.md).
 
 ## Development setup
 
-Build a Python environment from the pinned requirements with a real CPython
-3.12 binary (not a pyenv or uv shim). `xarray-sql` installs from a prebuilt
-wheel, so no Rust toolchain is needed on Linux x86_64.
+Build a Python environment from the uv lockfile with a real CPython 3.12
+binary (not a pyenv shim or a uv-managed Python). `xarray-sql` installs from a
+prebuilt wheel, so no Rust toolchain is needed on Linux x86_64.
 
 ```sh
-python3.12 -m venv /abs/path/xql-venv
-/abs/path/xql-venv/bin/python -m pip install --upgrade pip
-/abs/path/xql-venv/bin/python -m pip install -r requirements-python.txt
+UV_PROJECT_ENVIRONMENT=/abs/path/xql-venv \
+  uv sync --locked --python /usr/bin/python3.12 --no-python-downloads
 ```
 
-The pins in `requirements-python.txt` are the current tested set.
-`ci/requirements-python-previous.txt` holds the previous set, which CI also
-checks.
+The root `pyproject.toml` and `uv.lock` pin the current tested set.
+`ci/previous/` holds the previous set, which CI also checks; sync it with
+`--project ci/previous`.
 
 Install the package into a scratch library and run the smoke script, which
 prints the interpreter, the `xarray_sql` import path, and package versions,
@@ -50,8 +49,7 @@ XQL_PYTHON=/abs/path/xql-venv/bin/python tools/check.sh
 ```
 
 CI runs it on pushes to `main` and on pull requests, once per Python stack:
-`requirements-python.txt` (current) and `ci/requirements-python-previous.txt`
-(previous).
+the root uv project (current) and `ci/previous` (previous).
 
 ## README
 

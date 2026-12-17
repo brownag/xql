@@ -2,6 +2,8 @@ SHELL := /bin/bash
 
 R       ?= R
 RSCRIPT ?= Rscript
+# Use the py_require() uv environment, not ~/.virtualenvs/r-reticulate.
+README_PYTHON ?= managed
 
 .PHONY: help document readme build check test test-python install clean
 
@@ -14,7 +16,7 @@ document: ## Regenerate NAMESPACE and man/ with roxygen2
 	$(RSCRIPT) -e "roxygen2::roxygenise()"
 
 readme: ## Render README.Rmd to README.md
-	$(RSCRIPT) -e "rmarkdown::render('README.Rmd', quiet = TRUE)" && rm -f README.html
+	RETICULATE_PYTHON=$(README_PYTHON) $(RSCRIPT) -e "rmarkdown::render('README.Rmd', quiet = TRUE)" && rm -f README.html
 
 build: ## Build the R source package tarball
 	$(R) CMD build .

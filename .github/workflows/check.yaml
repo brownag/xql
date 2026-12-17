@@ -17,9 +17,9 @@ jobs:
       matrix:
         include:
           - stack: current
-            requirements: requirements-python.txt
+            project: .
           - stack: previous
-            requirements: ci/requirements-python-previous.txt
+            project: ci/previous
     name: check (${{ matrix.stack }} Python stack)
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
@@ -43,14 +43,21 @@ jobs:
           needs: check
           extra-packages: any::devtools
 
-      - uses: actions/setup-python@v6
+      - id: setup-python
+        uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.12.9"
+
       - name: Python environment
-        run: |
-          python -m venv "$RUNNER_TEMP/py"
-          "$RUNNER_TEMP/py/bin/pip" install -r ${{ matrix.requirements }}
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/py
+          UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
+          UV_PYTHON_DOWNLOADS: never
+        run: uv sync --locked --project ${{ matrix.project }}
 
       - name: Check
         env:
