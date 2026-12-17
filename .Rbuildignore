@@ -5,7 +5,8 @@
 ^LICENSE\.md$
 ^\.git$
 ^tools$
-^requirements-python\.txt$
+^pyproject\.toml$
+^uv\.lock$
 ^README\.Rmd$
 ^\.[^/]*$
 ^ci$
