@@ -1,0 +1,118 @@
+---
+title: "From NetCDF to dplyr, Arrow, and stars"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{From NetCDF to dplyr, Arrow, and stars}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+available <- requireNamespace("dplyr", quietly = TRUE) &&
+  requireNamespace("stars", quietly = TRUE) &&
+  isTRUE(tryCatch(
+    all(vapply(c("xarray_sql", "netCDF4"), reticulate::py_module_available, NA)),
+    error = function(e) FALSE
+  ))
+# Reading nanosecond timestamps as POSIXct warns about precision loss.
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = available, warning = FALSE)
+```
+
+```{r, eval = !available, echo = FALSE, results = "asis"}
+cat("> The Python stack is not available, so this vignette's code is shown",
+    "without running it. See the README to set up Python.\n")
+```
+
+This vignette follows one dataset end to end: a CF-style NetCDF file is opened
+lazily, queried with `dplyr`, and returned as an Arrow table and as a `stars`
+grid that keeps its units, time axis, and coordinate reference system (CRS).
+
+## Make a NetCDF file
+
+A real workflow starts from an existing file. Here, xarray writes a small
+daily temperature grid with CF metadata: `units`, a `datetime64` time axis,
+and a `grid_mapping` variable that holds the CRS.
+
+```{r}
+library(xql)
+library(dplyr)
+
+path <- tempfile(fileext = ".nc")
+make_file <- reticulate::py_eval(r"(lambda wkt, path: (lambda xr, np, pd: xr.Dataset(
+    {
+        't2m': (('time', 'lat', 'lon'),
+                270 + np.arange(4 * 3 * 4, dtype=float).reshape(4, 3, 4) / 4,
+                {'units': 'K', 'grid_mapping': 'crs'}),
+        'crs': ((), 0, {'crs_wkt': wkt}),
+    },
+    coords={'time': pd.date_range('2024-01-01', periods=4),
+            'lat': [40.0, 41.0, 42.0], 'lon': [-122.0, -121.0, -120.0, -119.0]},
+).to_netcdf(path))(__import__('xarray'), __import__('numpy'), __import__('pandas')))")
+make_file(sf::st_crs(4326)$wkt, path)
+```
+
+## Open and query lazily
+
+`xql_open()` registers the file and returns a lazy table. Each row is one grid
+cell.
+
+```{r}
+conn <- xql_connect()
+t2m <- xql_open(conn, path, name = "t2m")
+t2m
+```
+
+`dplyr` verbs build SQL. Nothing is read until results are requested.
+
+```{r}
+daily <- t2m |>
+  filter(lon >= -121, lat <= 41) |>
+  group_by(time) |>
+  summarise(mean_t2m = mean(t2m, na.rm = TRUE))
+
+show_query(daily)
+collect(daily)
+```
+
+## Return an Arrow table
+
+Results stream through the Arrow C interface without a data frame copy.
+
+```{r, eval = available && requireNamespace("arrow", quietly = TRUE)}
+arrow::as_arrow_table(daily)
+```
+
+## Return a stars grid
+
+`xql_as_stars()` rebuilds the grid from any query that keeps the dimension
+columns. The result keeps the CF metadata: the variable has units, the time
+axis is `POSIXct`, and the CRS comes from the file's `grid_mapping` variable.
+
+```{r}
+cube <- t2m |>
+  filter(lon >= -121) |>
+  xql_as_stars()
+
+cube
+sf::st_crs(cube)$input
+stars::st_get_dimension_values(cube, "time", center = TRUE)
+```
+
+## Start from R data instead
+
+`xql_dataset()` builds the same kind of table from R arrays, so a file is not
+required.
+
+```{r}
+grid <- xql_dataset(
+  v = matrix(1:6, nrow = 2),
+  coords = list(y = c(10L, 20L), x = c(1L, 2L, 3L))
+)
+xql_register(conn, "grid", grid)
+tbl(conn, "grid") |> filter(x >= 2L) |> collect()
+```
+
+```{r, include = FALSE}
+DBI::dbDisconnect(conn)
+unlink(path)
+```

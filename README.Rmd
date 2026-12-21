@@ -158,8 +158,9 @@ chunks they need; fetching also reads one batch ahead.
 | `xql_as_stars(query)` | a `stars` grid |
 
 `xql_as_stars()` supports one numeric variable on a regular (rectilinear)
-grid. It keeps the axis order and cell centers, but does not set a coordinate
-reference system (CRS) or keep general CF metadata.
+grid. It keeps the axis order and cell centers, the variable's `units`, time
+axes as `POSIXct`, and the coordinate reference system (CRS) from a CF
+`grid_mapping` variable. See `vignette("xql")` for an end-to-end example.
 
 ### Filter by location
 

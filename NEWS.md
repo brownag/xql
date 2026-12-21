@@ -18,4 +18,6 @@ Initial release.
   with `xql_filter_bbox()`, `xql_filter_longitude_bbox()`, and
   `xql_filter_spatial()`.
 - Query-plan inspection with `xql_explain()`.
+- A vignette, `vignette("xql")`, walks from a NetCDF file through `dplyr` to
+  Arrow and `stars`.
 - Dual-stack Python CI verification.
