@@ -118,13 +118,15 @@ and `query`.
 
 ### Open data
 
-- **NetCDF files:** `xql_open(conn, path, name = NULL)`. All data variables
-  must share the same ordered dimensions.
+- **NetCDF files or local Zarr stores:** `xql_open(conn, path, name = NULL)`.
+  A directory path opens as a Zarr store. All data variables must share the
+  same ordered dimensions. Coordinate filters on Zarr stores skip chunks
+  outside the filter.
 - **R arrays, matrices, data frames, or `stars` grids:** build a dataset with
   `xql_dataset()` or `as_xql_dataset()`, then register it with
   `xql_register(conn, name, dataset, chunks = NULL)` and query it via
   `dplyr::tbl(conn, name)`.
-- **xarray Datasets** already in Python, such as Zarr stores or remote data
+- **xarray Datasets** already in Python, such as remote data
   opened with xarray: `xql_register(conn, name, dataset, chunks = NULL)`, then
   `dplyr::tbl(conn, name)`.
 

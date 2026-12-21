@@ -2,8 +2,9 @@
 
 Initial release.
 
-- Lazy DBI/`dbplyr` queries over NetCDF files and `xarray.Dataset` objects via
-  `xarray-sql` (DataFusion).
+- Lazy DBI/`dbplyr` queries over NetCDF files, local Zarr stores, and
+  `xarray.Dataset` objects via `xarray-sql` (DataFusion). `xql_open()` opens
+  NetCDF files and local Zarr store directories.
 - `xql_dataset()` and `as_xql_dataset()` coercion for `list`, `data.frame`,
   `matrix`, `array`, and `stars` inputs.
 - Bounded zero-copy Arrow streaming with `nanoarrow`/`arrow` in the native

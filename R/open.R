@@ -32,6 +32,11 @@ xql_open <- function(conn, path, name = NULL) {
     stop("`xql_open()` requires the dplyr package.", call. = FALSE)
   }
 
+  zarr_markers <- c(".zgroup", ".zarray", ".zmetadata", "zarr.json")
+  if (dir.exists(path) && !any(file.exists(file.path(path, zarr_markers)))) {
+    stop("`path` is a directory but not a Zarr store.", call. = FALSE)
+  }
+
   xarray <- reticulate::import("xarray", convert = FALSE)
   dataset <- if (dir.exists(path)) {
     xarray$open_zarr(path)

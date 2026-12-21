@@ -16,6 +16,7 @@ test_that("a local Zarr store remains queryable after opening", {
     xql_open(conn, paste0(path, ".missing")),
     "existing local file or Zarr store"
   )
+  expect_error(xql_open(conn, dir), "not a Zarr store")
   tbl <- xql_open(conn, path)
   expect_s3_class(tbl, "tbl_lazy")
   expect_s3_class(
