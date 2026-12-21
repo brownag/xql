@@ -69,6 +69,7 @@ xql_register <- function(conn, name, dataset, chunks = NULL) {
   } else {
     as_xql_dataset(dataset)$py
   }
+  py_dataset <- xql_fold_grid_mapping(py_dataset)
   if (is.null(chunks)) {
     conn@state$context$from_dataset(name, py_dataset)
   } else {

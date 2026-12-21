@@ -45,6 +45,7 @@ xql_open <- function(conn, path, name = NULL) {
   }
   registered <- FALSE
   on.exit(if (!registered) dataset$close())
+  dataset <- xql_fold_grid_mapping(dataset)
 
   df <- reticulate::import("xarray_sql.df", convert = FALSE)
   if (reticulate::py_len(df$group_vars_by_dims(dataset)) > 1L) {

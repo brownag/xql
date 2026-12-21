@@ -10,7 +10,10 @@ Initial release.
 - Bounded zero-copy Arrow streaming with `nanoarrow`/`arrow` in the native
   result schema (requesting a different schema reads the full result before
   casting) and incremental result retrieval with `dbFetch()`.
-- Rectilinear `stars` grid materialization preserving exact cell centers.
+- Rectilinear `stars` grid materialization preserving exact cell centers and
+  CF metadata: variable `units`, `datetime64` and standard-calendar `cftime`
+  time axes, and the CRS from a `grid_mapping` variable. Files with a CF
+  `grid_mapping` variable open with `xql_open()`.
 - Native-coordinate bbox, longitude-seam, and planar polygon spatial filtering
   with `xql_filter_bbox()`, `xql_filter_longitude_bbox()`, and
   `xql_filter_spatial()`.

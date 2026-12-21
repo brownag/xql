@@ -15,7 +15,19 @@ A \code{stars} object.
 \description{
 Reconstructs a grid with xarray-sql and converts it to a \code{stars} object.
 The query must produce one numeric variable on a rectilinear grid with
-finite numeric dimension coordinates. Curvilinear grids are unsupported.
-The conversion preserves axis order and cell centers and does not infer a
-coordinate reference system or preserve general CF metadata.
+finite numeric or time dimension coordinates. Curvilinear grids are
+unsupported. The conversion preserves axis order and cell centers and
+carries this CF metadata:
+}
+\details{
+\itemize{
+\item \code{units} on the variable become \link[units:units]{units} when parseable.
+\item \code{datetime64} and standard-calendar \code{cftime} coordinates become \code{POSIXct}
+in UTC. Other \code{cftime} calendars are rejected.
+\item The CRS from the variable's \code{grid_mapping} (its \code{crs_wkt} or
+\code{spatial_ref}), or a \code{crs_wkt}/\code{spatial_ref} attribute on the variable or
+dataset, is set when the grid has x and y axes. Axes are found by the CF
+\code{axis} or \code{standard_name} attributes, or by the names \code{x}/\code{y},
+\code{lon}/\code{lat}, or \code{longitude}/\code{latitude}.
+}
 }

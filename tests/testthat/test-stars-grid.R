@@ -108,3 +108,53 @@ test_that("filtered chunked queries materialize with exact centers", {
     )
   })
 })
+
+test_that("CF metadata survives opening a NetCDF file and materializing stars", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  path <- tempfile(fileext = ".nc")
+  on.exit(unlink(path))
+  make <- reticulate::py_eval(r"(lambda wkt, path: (lambda xr, np, pd: xr.Dataset(
+    {
+      't2m': (('time', 'lat', 'lon'), np.arange(12.0).reshape(3, 2, 2),
+              {'units': 'K', 'grid_mapping': 'crs'}),
+      'crs': ((), 0, {'crs_wkt': wkt}),
+    },
+    coords={'time': pd.date_range('2020-01-01', periods=3),
+            'lat': [10.0, 20.0], 'lon': [100.0, 110.0]},
+  ).to_netcdf(path))(__import__('xarray'), __import__('numpy'), __import__('pandas')))",
+    convert = FALSE
+  )
+  make(sf::st_crs(4326)$wkt, path)
+
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn), add = TRUE, after = FALSE)
+  cube <- xql_open(conn, path, name = "cf") |>
+    dplyr::filter(lon > 100) |>
+    xql_as_stars()
+
+  expect_true(sf::st_crs(cube) == sf::st_crs(4326))
+  expect_s3_class(cube$t2m, "units")
+  expect_identical(as.character(units(cube$t2m)), "K")
+  time <- stars::st_get_dimension_values(cube, "time", center = TRUE)
+  expect_s3_class(time, "POSIXct")
+  expect_equal(format(time, tz = "UTC"), c("2020-01-01", "2020-01-02", "2020-01-03"))
+  expect_identical(attr(stars::st_dimensions(cube), "raster")$dimensions, c("lon", "lat"))
+})
+
+test_that("cftime axes convert on standard calendars and reject others", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  make <- reticulate::py_eval(r"(lambda calendar: __import__('xarray').Dataset(
+    {'v': (('time',), [1.0, 2.0])},
+    coords={'time': __import__('xarray').date_range(
+      '2000-01-01', periods=2, calendar=calendar, use_cftime=True)},
+  ))", convert = FALSE)
+
+  cube <- xql_dataset_to_stars(make("standard"))
+  expect_equal(
+    format(stars::st_get_dimension_values(cube, "time", center = TRUE), tz = "UTC"),
+    c("2000-01-01", "2000-01-02")
+  )
+  expect_error(xql_dataset_to_stars(make("noleap")), "`noleap` calendar")
+})
