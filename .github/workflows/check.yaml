@@ -18,9 +18,11 @@ jobs:
         include:
           - stack: current
             project: .
+            python-version: "3.15"
           - stack: previous
             project: ci/previous
-    name: check (${{ matrix.stack }} Python stack)
+            python-version: "3.12"
+    name: check (${{ matrix.stack }} Python stack, ${{ matrix.python-version }})
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
@@ -46,18 +48,22 @@ jobs:
       - id: setup-python
         uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
       - uses: astral-sh/setup-uv@v10.4.2
         with:
-          version: "0.12.9"
+          version: "0.13.17"
 
       - name: Python environment
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/py
           UV_PYTHON: ${{ steps.setup-python.outputs.python-path }}
           UV_PYTHON_DOWNLOADS: never
-        run: uv sync --locked --project ${{ matrix.project }}
+        run: |
+          # apt's numpy.pc makes numcodecs' meson build pick system headers.
+          mkdir -p "$RUNNER_TEMP/empty-pkgconfig"
+          PKG_CONFIG_LIBDIR="$RUNNER_TEMP/empty-pkgconfig" PKG_CONFIG_PATH= \
+            uv sync --locked --project ${{ matrix.project }}
 
       - name: Check
         env:
