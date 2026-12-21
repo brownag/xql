@@ -15,7 +15,13 @@ UV_PROJECT_ENVIRONMENT=/abs/path/xql-venv \
 
 The root `pyproject.toml` and `uv.lock` pin the current tested set on
 CPython 3.15. `ci/previous/` holds the previous set on CPython 3.12, which CI
-also checks; sync it with `--project ci/previous`.
+also checks; sync it into a separate environment with:
+
+```sh
+UV_PROJECT_ENVIRONMENT=/abs/path/xql-venv-prev \
+  uv sync --locked --project ci/previous --python /usr/bin/python3.12 \
+  --no-python-downloads
+```
 
 Install the package into a scratch library and run the smoke script, which
 prints the interpreter, the `xarray_sql` import path, and package versions,
