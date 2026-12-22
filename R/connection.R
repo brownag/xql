@@ -54,14 +54,20 @@ setMethod("dbGetInfo", "xql_connection", function(dbObj, ...) {
 
 # Tables in the default schema are listed by name; tables in the per-dataset
 # schemas created for multiple dimension groups are listed as `schema.table`.
+xql_table_key <- function(schema, table) {
+  if (identical(schema, "public")) table else paste0(schema, ".", table)
+}
+
 setMethod("dbListTables", "xql_connection", function(conn, ...) {
-  catalog <- xql_catalog(conn)
+  if (!dbIsValid(conn)) {
+    stop("Connection is closed.", call. = FALSE)
+  }
+  catalog <- conn@state$context$catalog()
   py <- reticulate::import_builtins(convert = FALSE)
   names_of <- function(x) as.character(unlist(reticulate::py_to_r(py$list(x$names()))))
   schemas <- setdiff(names_of(catalog), "information_schema")
   tables <- unlist(lapply(schemas, function(schema) {
-    names <- names_of(catalog$schema(schema))
-    if (identical(schema, "public")) names else paste0(schema, ".", names)
+    xql_table_key(schema, names_of(catalog$schema(schema)))
   }))
   sort(as.character(tables))
 })
@@ -77,16 +83,8 @@ setMethod("dbExistsTable", c("xql_connection", "Id"), function(conn, name, ...) 
   parts <- name@name
   table <- parts[["table"]]
   schema <- if ("schema" %in% names(parts)) parts[["schema"]] else "public"
-  key <- if (identical(schema, "public")) table else paste0(schema, ".", table)
-  key %in% dbListTables(conn)
+  xql_table_key(schema, table) %in% dbListTables(conn)
 })
-
-xql_catalog <- function(conn) {
-  if (!dbIsValid(conn)) {
-    stop("Connection is closed.", call. = FALSE)
-  }
-  conn@state$context$catalog()
-}
 
 #' Register an xarray Dataset
 #'

@@ -7,7 +7,8 @@
 #'
 #' The polygon must already use the grid's native coordinates. If both the
 #' polygon and the grid carry a CRS and they differ, the function errors;
-#' reprojection and polygons crossing a coordinate seam are unsupported. The query must meet the grid requirements of [xql_as_stars()].
+#' reprojection and polygons crossing a coordinate seam are unsupported. The
+#' query must meet the grid requirements of [xql_as_stars()].
 #'
 #' @param x A lazy xql table, such as a query built from [xql_open()].
 #' @param x_col,y_col Distinct names of the numeric grid dimensions.
