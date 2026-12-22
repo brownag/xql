@@ -1,9 +1,9 @@
-xql_arrow_stream <- function(producer, micros = FALSE) {
+xql_arrow_stream <- function(producer) {
   pyarrow <- reticulate::import("pyarrow", convert = FALSE)
-  reader <- pyarrow$RecordBatchReader$from_stream(producer)
-  if (micros) {
-    reader <- xql_micros_reader(pyarrow, reader)
-  }
+  xql_export_stream(pyarrow$RecordBatchReader$from_stream(producer))
+}
+
+xql_export_stream <- function(reader) {
   stream <- nanoarrow::nanoarrow_allocate_array_stream()
   # Keep the address exact when passing it to PyArrow's C Stream export.
   builtins <- reticulate::import_builtins(convert = FALSE)
@@ -13,19 +13,69 @@ xql_arrow_stream <- function(producer, micros = FALSE) {
   stream
 }
 
-# POSIXct cannot hold nanoseconds, and converting int64 nanosecond counts warns
-# about lost precision. For R data frames, cast nanosecond timestamps to
-# microseconds in PyArrow; the unsafe cast truncates sub-microsecond parts.
-xql_micros_reader <- function(pyarrow, reader) {
-  cast <- reticulate::py_eval(
-    "lambda pa, r: (lambda s: r if s.equals(r.schema) else pa.RecordBatchReader.from_batches(
-       s, (b.cast(s, safe=False) for b in r)))(pa.schema(
-       [f.with_type(pa.timestamp('us', f.type.tz))
-        if pa.types.is_timestamp(f.type) and f.type.unit == 'ns' else f
-        for f in r.schema], metadata=r.schema.metadata))",
-    convert = FALSE
-  )
-  cast(pyarrow, reader)
+# R data frames cannot hold nanoseconds: POSIXct and difftime are doubles. For
+# R output, nanosecond timestamp and duration columns, nested ones included,
+# are cast in PyArrow to microseconds. A cast that would drop sub-microsecond
+# parts is redone unsafely and recorded, so the caller can warn.
+xql_r_cast_code <- "
+import pyarrow as pa
+
+def _map(t):
+    if (pa.types.is_timestamp(t) or pa.types.is_duration(t)) and t.unit == 'ns':
+        return pa.timestamp('us', t.tz) if pa.types.is_timestamp(t) else pa.duration('us')
+    if pa.types.is_struct(t):
+        return pa.struct([f.with_type(_map(f.type)) for f in t])
+    if pa.types.is_list(t):
+        return pa.list_(t.value_field.with_type(_map(t.value_type)))
+    if pa.types.is_large_list(t):
+        return pa.large_list(t.value_field.with_type(_map(t.value_type)))
+    return t
+
+def r_reader(reader):
+    source = reader.schema
+    target = pa.schema([f.with_type(_map(f.type)) for f in source], metadata=source.metadata)
+    state = {'lost': False}
+    if target.equals(source):
+        return reader, state
+    def batches():
+        for batch in reader:
+            try:
+                yield batch.cast(target)
+            except pa.ArrowInvalid:
+                state['lost'] = True
+                yield batch.cast(target, safe=False)
+    return pa.RecordBatchReader.from_batches(target, batches()), state
+"
+
+xql_r_cast <- local({
+  module <- NULL
+  function() {
+    if (is.null(module)) {
+      builtins <- reticulate::import_builtins(convert = FALSE)
+      namespace <- reticulate::dict(convert = FALSE)
+      builtins$exec(xql_r_cast_code, namespace)
+      module <<- namespace
+    }
+    module
+  }
+})
+
+# A stream of R-convertible batches plus a converter that warns once if
+# sub-microsecond precision was dropped.
+xql_r_stream <- function(producer) {
+  pyarrow <- reticulate::import("pyarrow", convert = FALSE)
+  reader <- pyarrow$RecordBatchReader$from_stream(producer)
+  out <- reticulate::py_get_item(xql_r_cast(), "r_reader")(reader)
+  state <- reticulate::py_get_item(out, 1L)
+  warned <- FALSE
+  check <- function() {
+    if (!warned && reticulate::py_to_r(state$get("lost"))) {
+      warned <<- TRUE
+      warning("Sub-microsecond time precision was truncated; set ",
+              "`options(xql.timestamp = \"nanotime\")` to keep it.", call. = FALSE)
+    }
+  }
+  list(stream = xql_export_stream(reticulate::py_get_item(out, 0L)), check = check)
 }
 
 xql_as_nanoarrow_array_stream <- function(query) {

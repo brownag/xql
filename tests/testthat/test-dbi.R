@@ -283,33 +283,63 @@ test_that("fetching a prefix reads fewer chunks than a full fetch", {
   })
 })
 
-test_that("nanosecond timestamps collect as POSIXct without precision warnings", {
-  skip_if_no_xql()
-  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+ns_times_fixture <- function(times) {
+  dataset <- reticulate::py_eval(sprintf(r"(__import__('xarray').Dataset(
     {'v': (('time',), [1.0, 2.0])},
-    coords={'time': __import__('numpy').array(
-      ['2024-01-01T00:00:00.000001500', '2024-01-02T12:30:00.250000000'],
-      dtype='datetime64[ns]')},
-  ))", convert = FALSE)
+    coords={'time': __import__('numpy').array([%s], dtype='datetime64[ns]')},
+  ))", paste0("'", times, "'", collapse = ", ")), convert = FALSE)
   conn <- xql_connect()
-  on.exit(DBI::dbDisconnect(conn))
   xql_register(conn, "times", dataset)
+  conn
+}
+
+test_that("microsecond-resolution timestamps collect as POSIXct without warnings", {
+  skip_if_no_xql()
+  conn <- ns_times_fixture(c("2024-01-01T00:00:00.000001", "2024-01-02T12:30:00.25"))
+  on.exit(DBI::dbDisconnect(conn))
 
   expect_no_warning(rows <- dplyr::collect(dplyr::arrange(dplyr::tbl(conn, "times"), time)))
   expect_s3_class(rows$time, "POSIXct")
   start <- as.numeric(as.POSIXct("2024-01-01", tz = "UTC"))
-  # Microseconds survive; the sub-microsecond 500 ns are truncated.
   expect_equal(round((as.numeric(rows$time) - start) * 1e6), c(1, 131400250000))
-
-  res <- DBI::dbSendQuery(conn, "SELECT time FROM times")
-  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
-  expect_no_warning(fetched <- DBI::dbFetch(res, n = 1))
-  expect_s3_class(fetched$time, "POSIXct")
 
   if (requireNamespace("arrow", quietly = TRUE)) {
     table <- arrow::as_arrow_table(dplyr::tbl(conn, "times"))
     expect_identical(table$schema$time$type$unit(), 3L)
   }
+})
+
+test_that("truncating sub-microsecond timestamps warns once per result", {
+  skip_if_no_xql()
+  conn <- ns_times_fixture(c("2024-01-01T00:00:00.000001500", "2024-01-02T12:30:00.25"))
+  on.exit(DBI::dbDisconnect(conn))
+
+  expect_warning(
+    rows <- dplyr::collect(dplyr::arrange(dplyr::tbl(conn, "times"), time)),
+    "Sub-microsecond"
+  )
+  start <- as.numeric(as.POSIXct("2024-01-01", tz = "UTC"))
+  # Microseconds survive; the sub-microsecond 500 ns are truncated.
+  expect_equal(round((as.numeric(rows$time) - start) * 1e6), c(1, 131400250000))
+
+  res <- DBI::dbSendQuery(conn, "SELECT time FROM times ORDER BY time")
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+  expect_warning(DBI::dbFetch(res, n = 1), "Sub-microsecond")
+  expect_no_warning(DBI::dbFetch(res))
+})
+
+test_that("nested timestamps and durations convert at microsecond precision", {
+  skip_if_no_xql()
+  table <- reticulate::py_eval(r"((lambda pa: pa.table({
+    's': pa.array([{'t': 2000}], pa.struct([('t', pa.timestamp('ns', 'UTC'))])),
+    'l': pa.array([[3000, 4000]], pa.list_(pa.timestamp('ns', 'UTC'))),
+    'd': pa.array([5000], pa.duration('ns')),
+  }))(__import__('pyarrow')))", convert = FALSE)
+  expect_no_warning(rows <- xql_table_to_data_frame(table))
+  expect_s3_class(rows$s$t, "POSIXct")
+  expect_equal(as.numeric(rows$s$t), 2e-6)
+  expect_equal(as.numeric(rows$l[[1]]), c(3e-6, 4e-6))
+  expect_equal(as.numeric(rows$d, units = "secs"), 5e-6)
 })
 
 test_that("DBI metadata methods describe tables and results", {
