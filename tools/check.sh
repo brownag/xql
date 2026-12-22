@@ -3,8 +3,7 @@
 set -euo pipefail
 : "${XQL_PYTHON:?set XQL_PYTHON to the Python interpreter to test against}"
 cd "$(dirname "$0")/.."
-mkdir -p /tmp/opencode
-tmp=$(mktemp -d /tmp/opencode/xql-check.XXXXXX)
+tmp=$(mktemp -d -t xql-check.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 
 # $1 = require live (TRUE/FALSE); prints counts, fails on failures (and skips if live).
