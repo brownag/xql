@@ -243,3 +243,32 @@ test_that("fetching a prefix reads fewer chunks than a full fetch", {
     expect_equal(small$reads, full$reads)
   })
 })
+
+test_that("nanosecond timestamps collect as POSIXct without precision warnings", {
+  skip_if_no_xql()
+  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('time',), [1.0, 2.0])},
+    coords={'time': __import__('numpy').array(
+      ['2024-01-01T00:00:00.000001500', '2024-01-02T12:30:00.250000000'],
+      dtype='datetime64[ns]')},
+  ))", convert = FALSE)
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "times", dataset)
+
+  expect_no_warning(rows <- dplyr::collect(dplyr::arrange(dplyr::tbl(conn, "times"), time)))
+  expect_s3_class(rows$time, "POSIXct")
+  start <- as.numeric(as.POSIXct("2024-01-01", tz = "UTC"))
+  # Microseconds survive; the sub-microsecond 500 ns are truncated.
+  expect_equal(round((as.numeric(rows$time) - start) * 1e6), c(1, 131400250000))
+
+  res <- DBI::dbSendQuery(conn, "SELECT time FROM times")
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+  expect_no_warning(fetched <- DBI::dbFetch(res, n = 1))
+  expect_s3_class(fetched$time, "POSIXct")
+
+  if (requireNamespace("arrow", quietly = TRUE)) {
+    table <- arrow::as_arrow_table(dplyr::tbl(conn, "times"))
+    expect_identical(table$schema$time$type$unit(), 3L)
+  }
+})

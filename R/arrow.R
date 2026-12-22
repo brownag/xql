@@ -1,6 +1,9 @@
-xql_arrow_stream <- function(producer) {
+xql_arrow_stream <- function(producer, micros = FALSE) {
   pyarrow <- reticulate::import("pyarrow", convert = FALSE)
   reader <- pyarrow$RecordBatchReader$from_stream(producer)
+  if (micros) {
+    reader <- xql_micros_reader(pyarrow, reader)
+  }
   stream <- nanoarrow::nanoarrow_allocate_array_stream()
   # Keep the address exact when passing it to PyArrow's C Stream export.
   builtins <- reticulate::import_builtins(convert = FALSE)
@@ -8,6 +11,21 @@ xql_arrow_stream <- function(producer) {
   export <- reticulate::py_get_attr(reader, "_export_to_c")
   export(address)
   stream
+}
+
+# POSIXct cannot hold nanoseconds, and converting int64 nanosecond counts warns
+# about lost precision. For R data frames, cast nanosecond timestamps to
+# microseconds in PyArrow; the unsafe cast truncates sub-microsecond parts.
+xql_micros_reader <- function(pyarrow, reader) {
+  cast <- reticulate::py_eval(
+    "lambda pa, r: (lambda s: r if s.equals(r.schema) else pa.RecordBatchReader.from_batches(
+       s, (b.cast(s, safe=False) for b in r)))(pa.schema(
+       [f.with_type(pa.timestamp('us', f.type.tz))
+        if pa.types.is_timestamp(f.type) and f.type.unit == 'ns' else f
+        for f in r.schema], metadata=r.schema.metadata))",
+    convert = FALSE
+  )
+  cast(pyarrow, reader)
 }
 
 xql_as_nanoarrow_array_stream <- function(query) {

@@ -43,7 +43,7 @@ xql_arrow_buffer <- function(query) {
   }
   pull <- function() {
     if (is.null(stream)) {
-      stream <<- xql_arrow_stream(query)
+      stream <<- xql_arrow_stream(query, micros = TRUE)
     }
     xql_pull_batch(stream)
   }
@@ -62,7 +62,7 @@ xql_pull_batch <- function(stream) {
 }
 
 xql_table_to_data_frame <- function(table) {
-  stream <- xql_arrow_stream(table)
+  stream <- xql_arrow_stream(table, micros = TRUE)
   on.exit(nanoarrow::nanoarrow_pointer_release(stream))
   rows <- as.data.frame(stream)
   rownames(rows) <- NULL

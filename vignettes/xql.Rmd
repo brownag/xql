@@ -14,8 +14,7 @@ available <- requireNamespace("dplyr", quietly = TRUE) &&
     all(vapply(c("xarray_sql", "netCDF4"), reticulate::py_module_available, NA)),
     error = function(e) FALSE
   ))
-# Reading nanosecond timestamps as POSIXct warns about precision loss.
-knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = available, warning = FALSE)
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", eval = available)
 ```
 
 ```{r, eval = !available, echo = FALSE, results = "asis"}
