@@ -300,5 +300,18 @@ as_xql_dataset.stars <- function(x, ...) {
     var_names <- paste0("v", seq_along(vars))
     names(vars) <- var_names
   }
-  build_xql_dataset(vars, coords = coords, dims = dims)
+  # Carry units and the CRS as CF attributes so xql_as_stars() restores them.
+  var_units <- lapply(vars, function(v) {
+    if (inherits(v, "units")) units::deparse_unit(v) else NULL
+  })
+  vars <- lapply(vars, function(v) if (inherits(v, "units")) units::drop_units(v) else v)
+  crs <- sf::st_crs(x)
+  attrs <- if (is.na(crs)) NULL else list(crs_wkt = crs$wkt)
+  dataset <- build_xql_dataset(vars, coords = coords, dims = dims, attrs = attrs)
+  for (name in names(var_units)) {
+    if (!is.null(var_units[[name]])) {
+      dataset$py[[name]]$attrs$update(reticulate::dict(units = var_units[[name]]))
+    }
+  }
+  dataset
 }

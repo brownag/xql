@@ -225,3 +225,26 @@ test_that("standard-calendar cftime axes keep Julian dates before 1582", {
   expect_false(anyNA(time))
   expect_equal(diff(as.numeric(time)), c(day, day))
 })
+
+test_that("stars grids round-trip units and CRS through as_xql_dataset()", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'t': (('y', 'x'), [[1.0, 2.0], [3.0, 4.0]], {'units': 'm s-1', 'crs_wkt': 'EPSG:32610'})},
+    coords={'y': [10.0, 20.0], 'x': [100.0, 120.0]},
+  ))", convert = FALSE)
+  first <- xql_dataset_to_stars(dataset)
+
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "roundtrip", as_xql_dataset(first))
+  second <- xql_as_stars(dplyr::tbl(conn, "roundtrip"))
+
+  expect_identical(units(second$t), units(first$t))
+  expect_true(sf::st_crs(second) == sf::st_crs(32610))
+  expect_equal(as.vector(units::drop_units(second$t)), as.vector(units::drop_units(first$t)))
+  expect_equal(
+    stars::st_get_dimension_values(second, "x", center = TRUE),
+    stars::st_get_dimension_values(first, "x", center = TRUE)
+  )
+})
