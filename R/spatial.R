@@ -71,8 +71,12 @@ xql_filter_spatial <- function(x, x_col, y_col, polygon) {
 
   # Put XY first so the same mask repeats over every other dimension.
   permutation <- c(axis_positions, setdiff(seq_along(dim(grid)), axis_positions))
-  values <- aperm(grid[[1L]], permutation)
+  original <- grid[[1L]]
+  values <- aperm(original, permutation)
   values[!rep_len(inside, length(values))] <- NA
-  grid[[1L]] <- aperm(values, order(permutation))
+  values <- aperm(values, order(permutation))
+  # aperm() drops the units class that xql_dataset_to_stars() may attach.
+  if (inherits(original, "units")) values <- units::as_units(values, units(original))
+  grid[[1L]] <- values
   stars::st_set_dimensions(grid, xy = axes)
 }
