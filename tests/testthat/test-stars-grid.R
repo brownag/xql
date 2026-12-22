@@ -226,6 +226,19 @@ test_that("standard-calendar cftime axes keep Julian dates before 1582", {
   expect_equal(diff(as.numeric(time)), c(day, day))
 })
 
+test_that("the CRS survives raster axes not named x and y", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  grid <- stars::st_as_stars(matrix(as.numeric(1:4), 2))
+  grid <- stars::st_set_dimensions(grid, names = c("easting", "northing"))
+  sf::st_crs(grid) <- 32610
+  dataset <- as_xql_dataset(grid)
+  expect_identical(reticulate::py_to_r(dataset$py$easting$attrs$get("axis")), "X")
+  expect_identical(reticulate::py_to_r(dataset$py$northing$attrs$get("axis")), "Y")
+  back <- xql_dataset_to_stars(dataset$py)
+  expect_true(sf::st_crs(back) == sf::st_crs(32610))
+})
+
 test_that("stars grids round-trip units and CRS through as_xql_dataset()", {
   skip_if_no_xql()
   skip_if_not_installed("stars")

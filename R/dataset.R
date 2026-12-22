@@ -312,6 +312,13 @@ as_xql_dataset.stars <- function(x, ...) {
   crs <- sf::st_crs(x)
   attrs <- if (is.na(crs)) NULL else list(crs_wkt = crs$wkt)
   dataset <- build_xql_dataset(vars, coords = coords, dims = dims, attrs = attrs)
+  # Mark the raster axes so the CRS still applies when they are not named x/y.
+  raster <- attr(stars::st_dimensions(x), "raster")$dimensions
+  for (i in seq_along(raster)) {
+    if (!is.na(raster[[i]]) && raster[[i]] %in% dims) {
+      dataset$py[[raster[[i]]]]$attrs$update(reticulate::dict(axis = c("X", "Y")[[i]]))
+    }
+  }
   for (unit_set in list(var_units, coord_units)) {
     for (name in names(unit_set)) {
       if (!is.null(unit_set[[name]])) {
