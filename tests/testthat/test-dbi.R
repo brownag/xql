@@ -328,6 +328,27 @@ test_that("truncating sub-microsecond timestamps warns once per result", {
   expect_no_warning(DBI::dbFetch(res))
 })
 
+test_that("an escalated truncation warning loses no rows", {
+  skip_if_no_xql()
+  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('time',), list(range(12)))},
+    coords={'time': __import__('numpy').datetime64('2024-01-01', 'ns') +
+      __import__('numpy').arange(12) * 1001},
+  ).chunk({'time': 3}))", convert = FALSE)
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "chunked_times", dataset)
+  res2 <- DBI::dbSendQuery(conn, "SELECT time, v FROM chunked_times")
+  on.exit(DBI::dbClearResult(res2), add = TRUE, after = FALSE)
+
+  old <- options(warn = 2)
+  expect_error(DBI::dbFetch(res2, n = 4), "Sub-microsecond")
+  options(old)
+  rows <- rbind(DBI::dbFetch(res2, n = 4), DBI::dbFetch(res2))
+  expect_equal(sort(rows$v), 0:11)
+  expect_identical(DBI::dbGetRowCount(res2), 12)
+})
+
 test_that("nested timestamps and durations convert at microsecond precision", {
   skip_if_no_xql()
   table <- reticulate::py_eval(r"((lambda pa: pa.table({
@@ -370,6 +391,39 @@ test_that("the nanotime option keeps nanosecond precision", {
   expect_identical(as.character(bit64::as.integer64(nested$d)), "5001")
   # Plain int64 columns are not touched.
   expect_identical(nested$n, 7)
+})
+
+test_that("the time representation is fixed when the query is sent", {
+  skip_if_no_xql()
+  skip_if_not_installed("nanotime")
+  conn <- ns_times_fixture(c("2024-01-01T00:00:00.000001500", "2024-01-02T12:30:00.25"))
+  on.exit(DBI::dbDisconnect(conn))
+  old <- options(xql.timestamp = "nanotime")
+  on.exit(options(old), add = TRUE)
+  res <- DBI::dbSendQuery(conn, "SELECT time FROM times ORDER BY time")
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+  options(xql.timestamp = "POSIXct")
+  expect_identical(DBI::dbColumnInfo(res)$type, "nanotime")
+  expect_s4_class(DBI::dbFetch(res, n = 1)$time, "nanotime")
+  expect_s4_class(DBI::dbFetch(res)$time, "nanotime")
+  expect_s4_class(DBI::dbFetch(res)$time, "nanotime")
+
+  options(xql.timestamp = "seconds")
+  expect_error(DBI::dbSendQuery(conn, "SELECT time FROM times"), "must be")
+})
+
+test_that("missing list elements stay missing under nanotime", {
+  skip_if_no_xql()
+  skip_if_not_installed("nanotime")
+  old <- options(xql.timestamp = "nanotime")
+  on.exit(options(old))
+  table <- reticulate::py_eval(r"((lambda pa: pa.table({
+    'l': pa.array([[1001], None, []], pa.list_(pa.timestamp('ns', 'UTC'))),
+  }))(__import__('pyarrow')))", convert = FALSE)
+  rows <- xql_table_to_data_frame(table)
+  expect_null(rows$l[[2]])
+  expect_length(rows$l[[3]], 0L)
+  expect_identical(as.character(bit64::as.integer64(rows$l[[1]])), "1001")
 })
 
 test_that("the xql.timestamp option is validated", {

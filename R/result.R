@@ -7,7 +7,10 @@ setMethod("dbSendQuery", c("xql_connection", "character"),
   state$statement <- statement
   state$query <- xql_context_sql(conn, statement)
   state$fetched <- 0
-  state$buffer <- xql_arrow_buffer(state$query)
+  # The time representation is fixed when the query is sent.
+  state$use_nanotime <- xql_timestamp_nanotime()
+  state$warned <- FALSE
+  state$buffer <- xql_arrow_buffer(state$query, state$use_nanotime)
   conn@state$next_result <- conn@state$next_result + 1L
   state$id <- as.character(conn@state$next_result)
   assign(state$id, state, envir = conn@state$results)
@@ -56,7 +59,17 @@ setMethod("dbHasCompleted", "xql_result", function(res, ...) {
 
 setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
   xql_result_check(res)
-  rows <- res@state$buffer$take(n)
+  buffer <- res@state$buffer
+  rows <- buffer$take(n)
+  if (!res@state$warned && buffer$lost()) {
+    res@state$warned <- TRUE
+    # If a handler or options(warn = 2) turns the warning into an exit, put
+    # the rows back so the next fetch returns them.
+    delivered <- FALSE
+    on.exit(if (!delivered) buffer$unread(rows), add = TRUE)
+    xql_warn_truncated()
+    delivered <- TRUE
+  }
   res@state$fetched <- res@state$fetched + nrow(rows)
   if (res@state$buffer$done()) {
     xql_result_forget(res)
@@ -76,7 +89,8 @@ setMethod("dbGetRowCount", "xql_result", function(res, ...) {
 
 setMethod("dbColumnInfo", "xql_result", function(res, ...) {
   xql_result_check(res)
-  ptype <- xql_table_to_data_frame(res@state$query$schema()$empty_table())
+  ptype <- xql_table_to_data_frame(res@state$query$schema()$empty_table(),
+                                   res@state$use_nanotime)
   data.frame(
     name = names(ptype),
     type = vapply(ptype, function(col) class(col)[[1L]], ""),
@@ -94,7 +108,7 @@ setMethod("dbGetInfo", "xql_result", function(dbObj, ...) {
   )
 })
 
-xql_arrow_buffer <- function(query) {
+xql_arrow_buffer <- function(query, use_nanotime) {
   stream <- NULL
   close_stream <- function() {
     if (!is.null(stream)) {
@@ -103,18 +117,22 @@ xql_arrow_buffer <- function(query) {
     }
   }
   convert <- NULL
+  lost <- function() FALSE
   pull <- function() {
     if (is.null(stream)) {
-      r <- xql_r_stream(query)
+      r <- xql_r_stream(query, use_nanotime)
       stream <<- r$stream
       convert <<- r$convert
+      lost <<- r$lost
     }
     xql_pull_batch(stream, convert)
   }
   empty <- function() {
-    xql_table_to_data_frame(query$schema()$empty_table())
+    xql_table_to_data_frame(query$schema()$empty_table(), use_nanotime)
   }
-  xql_fetch_buffer(pull = pull, empty = empty, close = close_stream)
+  buffer <- xql_fetch_buffer(pull = pull, empty = empty, close = close_stream)
+  buffer$lost <- function() lost()
+  buffer
 }
 
 xql_pull_batch <- function(stream, convert) {
@@ -125,10 +143,13 @@ xql_pull_batch <- function(stream, convert) {
   convert(batch)
 }
 
-xql_table_to_data_frame <- function(table) {
-  r <- xql_r_stream(table)
+xql_table_to_data_frame <- function(table, use_nanotime = xql_timestamp_nanotime()) {
+  r <- xql_r_stream(table, use_nanotime)
   on.exit(nanoarrow::nanoarrow_pointer_release(r$stream))
   rows <- r$convert(r$stream)
+  if (r$lost()) {
+    xql_warn_truncated()
+  }
   rownames(rows) <- NULL
   rows
 }

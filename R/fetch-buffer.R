@@ -85,8 +85,22 @@ xql_fetch_buffer <- function(pull, empty, close = function() NULL) {
     rows
   }
 
+  # Put rows back in front, as if they had not been taken.
+  unread <- function(rows) {
+    if (nrow(rows) == 0L) {
+      return(invisible())
+    }
+    if (offset > 0L) {
+      batches[[1L]] <<- batches[[1L]][-seq_len(offset), , drop = FALSE]
+      offset <<- 0L
+    }
+    batches <<- c(list(rows), batches)
+    invisible()
+  }
+
   list(
     take = take,
+    unread = unread,
     done = function() isTRUE(done) && length(batches) == 0L,
     close = function() {
       close_once()

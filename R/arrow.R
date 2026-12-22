@@ -16,8 +16,8 @@ xql_export_stream <- function(reader) {
 # R data frames cannot hold nanoseconds: POSIXct and difftime are doubles. For
 # R output, nanosecond timestamp and duration columns, nested ones included,
 # are cast in PyArrow either to microseconds or, for nanotime output, to int64
-# counts. A microsecond cast that would drop sub-microsecond parts is redone
-# unsafely and recorded, so the caller can warn. `kinds` mirrors the schema
+# counts. A microsecond cast that drops sub-microsecond parts is recorded, so
+# the caller can warn. Struct and list nesting is followed. `kinds` mirrors the schema
 # with "timestamp" or "duration" at each cast column ("[]" marks list items).
 xql_r_cast_code <- "
 import pyarrow as pa
@@ -55,11 +55,14 @@ def r_reader(reader, int64):
         return reader, kinds, state
     def batches():
         for batch in reader:
-            try:
+            if int64:
                 yield batch.cast(target)
-            except pa.ArrowInvalid:
+                continue
+            out = batch.cast(target, safe=False)
+            # Lossless exactly when the microsecond values cast back unchanged.
+            if not state['lost'] and not out.cast(source).equals(batch):
                 state['lost'] = True
-                yield batch.cast(target, safe=False)
+            yield out
     return pa.RecordBatchReader.from_batches(target, batches()), kinds, state
 "
 
@@ -91,6 +94,10 @@ xql_timestamp_nanotime <- function() {
 # Replace the leaves named in `kinds` using `leaf(value, kind)`, walking data
 # frame columns for structs and list elements for lists.
 xql_map_kinds <- function(x, kinds, leaf) {
+  if (is.null(x)) {
+    # A missing list element stays missing.
+    return(x)
+  }
   if (is.character(kinds)) {
     return(leaf(x, kinds))
   }
@@ -120,32 +127,26 @@ xql_int64_ptype <- function(ptype, kinds) {
 }
 
 # R-convertible batches: `convert(x)` turns a batch or the whole stream into a
-# data frame and warns once if sub-microsecond precision was dropped.
-xql_r_stream <- function(producer) {
-  nanotime <- xql_timestamp_nanotime()
+# data frame, and `lost()` reports whether sub-microsecond precision was
+# dropped so far. `use_nanotime` comes from xql_timestamp_nanotime().
+xql_r_stream <- function(producer, use_nanotime) {
   pyarrow <- reticulate::import("pyarrow", convert = FALSE)
   reader <- pyarrow$RecordBatchReader$from_stream(producer)
-  out <- reticulate::py_get_item(xql_r_cast(), "r_reader")(reader, nanotime)
+  out <- reticulate::py_get_item(xql_r_cast(), "r_reader")(reader, use_nanotime)
   kinds <- reticulate::py_to_r(reticulate::py_get_item(out, 1L))
   state <- reticulate::py_get_item(out, 2L)
   stream <- xql_export_stream(reticulate::py_get_item(out, 0L))
   ptype <- NULL
-  if (nanotime && length(kinds)) {
+  if (use_nanotime && length(kinds)) {
     # Ask nanoarrow for integer64 so the int64 counts convert exactly.
     ptype <- nanoarrow::infer_nanoarrow_ptype(nanoarrow::infer_nanoarrow_schema(stream))
     ptype <- xql_int64_ptype(ptype, kinds)
   }
-  warned <- FALSE
   convert <- function(x) {
     rows <- if (inherits(x, "nanoarrow_array_stream")) {
       nanoarrow::convert_array_stream(x, to = ptype)
     } else {
       nanoarrow::convert_array(x, to = ptype)
-    }
-    if (!warned && reticulate::py_to_r(state$get("lost"))) {
-      warned <<- TRUE
-      warning("Sub-microsecond time precision was truncated; set ",
-              "`options(xql.timestamp = \"nanotime\")` to keep it.", call. = FALSE)
     }
     if (!is.null(ptype)) {
       rows <- xql_map_kinds(rows, kinds, function(x, kind) {
@@ -154,7 +155,13 @@ xql_r_stream <- function(producer) {
     }
     rows
   }
-  list(stream = stream, convert = convert)
+  lost <- function() reticulate::py_to_r(state$get("lost"))
+  list(stream = stream, convert = convert, lost = lost)
+}
+
+xql_warn_truncated <- function() {
+  warning("Sub-microsecond time precision was truncated; set ",
+          "`options(xql.timestamp = \"nanotime\")` to keep it.", call. = FALSE)
 }
 
 xql_as_nanoarrow_array_stream <- function(query) {
