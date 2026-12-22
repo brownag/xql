@@ -79,8 +79,8 @@ xql_tables <- function(conn) {
 # schemas created for multiple dimension groups are listed as `schema.table`.
 setMethod("dbListTables", "xql_connection", function(conn, ...) {
   tables <- xql_tables(conn)
-  public <- tables$schema == "public"
-  sort(ifelse(public, tables$table, paste0(tables$schema, ".", tables$table)))
+  prefix <- ifelse(tables$schema == "public", "", paste0(tables$schema, "."))
+  sort(paste0(prefix, tables$table))
 })
 
 setMethod("dbExistsTable", c("xql_connection", "character"), function(conn, name, ...) {

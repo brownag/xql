@@ -90,14 +90,16 @@ test_that("disconnect closes the connection when a release fails", {
 test_that("disconnect releases every result when warnings are errors", {
   conn <- dbi_fixture()
   statement <- 'SELECT v FROM "toy table"'
+  # Several open results, so some are released after the failing one
+  # whatever order the registry returns them in.
   broken <- DBI::dbSendQuery(conn, statement)
-  other <- DBI::dbSendQuery(conn, statement)
+  others <- lapply(1:5, function(i) DBI::dbSendQuery(conn, statement))
   broken@state$buffer <- list(close = function() stop("boom"))
   old <- options(warn = 2)
   on.exit(options(old), add = TRUE)
   expect_error(DBI::dbDisconnect(conn), "boom")
   expect_false(DBI::dbIsValid(conn))
-  expect_null(other@state$buffer)
+  for (res in others) expect_null(res@state$buffer)
 })
 
 test_that("dbplyr filters and groups a registered Dataset", {
@@ -314,6 +316,7 @@ test_that("DBI metadata methods describe tables and results", {
   skip_if_no_xql()
   conn <- xql_connect()
   on.exit(DBI::dbDisconnect(conn))
+  expect_identical(DBI::dbListTables(conn), character(0))
   xql_register(conn, "grid", xql_dataset(v = c(1, 2, 3), coords = list(i = 1:3)))
   multi <- reticulate::py_eval(r"(__import__('xarray').Dataset(
     {'a': (('i',), [1.0, 2.0]), 'b': (('j',), [3.0])}, coords={'i': [1, 2], 'j': [1]}))",
