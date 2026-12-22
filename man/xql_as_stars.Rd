@@ -28,6 +28,7 @@ in UTC. Other \code{cftime} calendars are rejected.
 \code{spatial_ref}), or a \code{crs_wkt}/\code{spatial_ref} attribute on the variable or
 dataset, is set when the grid has x and y axes. Axes are found by the CF
 \code{axis} or \code{standard_name} attributes, or by the names \code{x}/\code{y},
-\code{lon}/\code{lat}, or \code{longitude}/\code{latitude}.
+\code{lon}/\code{lat}, or \code{longitude}/\code{latitude}. If the x and y searches find the
+same coordinate, the conversion fails.
 }
 }

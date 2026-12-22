@@ -158,3 +158,49 @@ test_that("cftime axes convert on standard calendars and reject others", {
   )
   expect_error(xql_dataset_to_stars(make("noleap")), "`noleap` calendar")
 })
+
+test_that("review edge cases: argument-like names, bad CRS, fractional cftime, duplicate axes", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  xr <- reticulate::import("xarray", convert = FALSE)
+
+  named <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('cell_midpoints', 'point'), [[1.0, 2.0], [3.0, 4.0]])},
+    coords={'cell_midpoints': [1.0, 2.0], 'point': [5.0, 6.0]},
+  ))", convert = FALSE)
+  cube <- xql_dataset_to_stars(named)
+  expect_identical(names(stars::st_dimensions(cube)), c("cell_midpoints", "point"))
+
+  bad_crs <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('y', 'x'), [[1.0, 2.0]], {'crs_wkt': 'not a crs'})},
+    coords={'y': [1.0], 'x': [1.0, 2.0]},
+  ))", convert = FALSE)
+  expect_true(is.na(sf::st_crs(xql_dataset_to_stars(bad_crs))))
+
+  fractional <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('time',), [1.0, 2.0])},
+    coords={'time': [__import__('cftime').DatetimeGregorian(2000, 1, 1, 0, 0, 0, 100000),
+                     __import__('cftime').DatetimeGregorian(2000, 1, 1, 0, 0, 0, 200000)]},
+  ))", convert = FALSE)
+  time <- stars::st_get_dimension_values(xql_dataset_to_stars(fractional), "time", center = TRUE)
+  expect_equal(as.numeric(time) - as.numeric(as.POSIXct("2000-01-01", tz = "UTC")), c(0.1, 0.2), tolerance = 1e-5)
+
+  duplicate <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('y', 'x'), [[1.0, 2.0]])},
+    coords={'y': ('y', [1.0], {'axis': 'X'}), 'x': [1.0, 2.0]},
+  ))", convert = FALSE)
+  expect_error(xql_dataset_to_stars(duplicate), "numeric rectilinear grid")
+})
+
+test_that("a dimensioned grid_mapping variable is kept", {
+  skip_if_no_xql()
+  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('i',), [1.0, 2.0], {'grid_mapping': 'crs'}), 'crs': (('i',), [7.0, 8.0])},
+    coords={'i': [1, 2]},
+  ))", convert = FALSE)
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "dimmed", dataset)
+  result <- dplyr::collect(dplyr::arrange(dplyr::tbl(conn, "dimmed"), i))
+  expect_equal(result$crs, c(7, 8))
+})

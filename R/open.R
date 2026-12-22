@@ -43,8 +43,9 @@ xql_open <- function(conn, path, name = NULL) {
   } else {
     xarray$open_dataset(path)
   }
+  source <- dataset
   registered <- FALSE
-  on.exit(if (!registered) dataset$close())
+  on.exit(if (!registered) source$close())
   dataset <- xql_fold_grid_mapping(dataset)
 
   df <- reticulate::import("xarray_sql.df", convert = FALSE)

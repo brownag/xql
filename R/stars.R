@@ -13,7 +13,8 @@
 #'   `spatial_ref`), or a `crs_wkt`/`spatial_ref` attribute on the variable or
 #'   dataset, is set when the grid has x and y axes. Axes are found by the CF
 #'   `axis` or `standard_name` attributes, or by the names `x`/`y`,
-#'   `lon`/`lat`, or `longitude`/`latitude`.
+#'   `lon`/`lat`, or `longitude`/`latitude`. If the x and y searches find the
+#'   same coordinate, the conversion fails.
 #'
 #' @param x A lazy xql table, such as a query built from [xql_open()].
 #' @return A `stars` object.
@@ -75,12 +76,25 @@ xql_dataset_to_stars <- function(ds) {
   }
 
   raster_axes <- c(xql_find_axis(ds, axes, "X"), xql_find_axis(ds, axes, "Y"))
-  if (anyNA(raster_axes)) raster_axes <- rep(NA_character_, 2)
+  if (anyNA(raster_axes)) {
+    raster_axes <- rep(NA_character_, 2)
+  } else if (raster_axes[[1L]] == raster_axes[[2L]]) {
+    stop(unsupported, call. = FALSE)
+  }
+  # Placeholder names keep dimension names from binding to st_dimensions()
+  # arguments such as `cell_midpoints` or `point`.
+  placeholders <- paste0(".xql_dim", seq_along(axes))
   dimensions <- do.call(
     stars::st_dimensions,
-    c(coordinates, list(.raster = raster_axes, cell_midpoints = TRUE))
+    c(
+      stats::setNames(unname(coordinates), placeholders),
+      list(.raster = placeholders[match(raster_axes, axes)], cell_midpoints = TRUE)
+    )
   )
   names(dimensions) <- axes
+  raster <- attr(dimensions, "raster")
+  raster$dimensions <- raster_axes
+  attr(dimensions, "raster") <- raster
   grid <- stars::st_as_stars(stats::setNames(list(values), variable), dimensions = dimensions)
   # Interval midpoints can shift on irregular or unordered coordinates.
   for (i in seq_along(axes)) {
@@ -104,7 +118,9 @@ xql_dataset_to_stars <- function(ds) {
   wkt <- xql_crs_wkt(attrs)
   if (is.null(wkt)) wkt <- xql_crs_wkt(ds$attrs)
   if (!is.null(wkt) && !anyNA(raster_axes)) {
-    sf::st_crs(grid) <- sf::st_crs(wkt)
+    # An unparseable CRS string leaves the grid without a CRS.
+    crs <- tryCatch(sf::st_crs(wkt), error = function(e) NULL)
+    if (!is.null(crs) && !is.na(crs)) sf::st_crs(grid) <- crs
   }
   grid
 }
@@ -130,8 +146,8 @@ xql_axis_values <- function(coordinate, py) {
         calendar
       ), call. = FALSE)
     }
-    text <- reticulate::py_to_r(coordinate$dt$strftime("%Y-%m-%d %H:%M:%S")$values$tolist())
-    return(as.POSIXct(unlist(text), tz = "UTC", format = "%Y-%m-%d %H:%M:%S"))
+    text <- reticulate::py_to_r(coordinate$dt$strftime("%Y-%m-%d %H:%M:%S.%f")$values$tolist())
+    return(as.POSIXct(unlist(text), tz = "UTC", format = "%Y-%m-%d %H:%M:%OS"))
   }
   values <- reticulate::py_to_r(coordinate$values)
   if (!is.numeric(values)) {
@@ -177,7 +193,8 @@ xql_fold_grid_mapping <- function(ds) {
   mappings <- list()
   for (variable in reticulate::py_to_r(py$list(ds$data_vars))) {
     mapping <- reticulate::py_to_r(ds[[variable]]$attrs$get("grid_mapping"))
-    if (is.character(mapping) && length(mapping) == 1L && mapping %in% all_names) {
+    if (is.character(mapping) && length(mapping) == 1L && mapping %in% all_names &&
+        reticulate::py_to_r(ds[[mapping]]$ndim) == 0L) {
       mappings[[variable]] <- mapping
     }
   }
