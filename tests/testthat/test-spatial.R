@@ -111,3 +111,25 @@ test_that("polygon masks keep variable units and CRS", {
   expect_true(sf::st_crs(masked) == sf::st_crs(4326))
   expect_equal(sum(is.na(as.vector(masked$v))), 1L)
 })
+
+test_that("polygon masks reject a CRS that differs from the grid's", {
+  skip_if_no_xql()
+  skip_if_not_installed("sf")
+  skip_if_not_installed("stars")
+  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('y', 'x'), [[1.0, 2.0], [3.0, 4.0]], {'crs_wkt': 'EPSG:4326'})},
+    coords={'y': [10.0, 20.0], 'x': [100.0, 120.0]},
+  ))", convert = FALSE)
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "crs_grid", dataset)
+  grid <- dplyr::tbl(conn, "crs_grid")
+  wkt <- "POLYGON ((90 5, 130 5, 90 25, 90 5))"
+
+  expect_error(
+    xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt, crs = 3857)),
+    "different CRSs"
+  )
+  expect_s3_class(xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt, crs = 4326)), "stars")
+  expect_s3_class(xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt)), "stars")
+})
