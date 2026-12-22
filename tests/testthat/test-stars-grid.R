@@ -204,3 +204,24 @@ test_that("a dimensioned grid_mapping variable is kept", {
   result <- dplyr::collect(dplyr::arrange(dplyr::tbl(conn, "dimmed"), i))
   expect_equal(result$crs, c(7, 8))
 })
+
+test_that("standard-calendar cftime axes keep Julian dates before 1582", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  make <- reticulate::py_eval(r"(lambda dates: __import__('xarray').Dataset(
+    {'v': (('time',), [float(i) for i in range(len(dates))])},
+    coords={'time': [__import__('cftime').DatetimeGregorian(*d) for d in dates]},
+  ))", convert = FALSE)
+  day <- 86400
+
+  # Julian 1582-10-04 is followed directly by Gregorian 1582-10-15.
+  changeover <- make(list(c(1582L, 10L, 4L), c(1582L, 10L, 15L)))
+  time <- stars::st_get_dimension_values(xql_dataset_to_stars(changeover), "time", center = TRUE)
+  expect_equal(diff(as.numeric(time)), day)
+
+  # 1500 is a Julian leap year, so 02-29 exists and is one day after 02-28.
+  leap <- make(list(c(1500L, 2L, 28L), c(1500L, 2L, 29L), c(1500L, 3L, 1L)))
+  time <- stars::st_get_dimension_values(xql_dataset_to_stars(leap), "time", center = TRUE)
+  expect_false(anyNA(time))
+  expect_equal(diff(as.numeric(time)), c(day, day))
+})

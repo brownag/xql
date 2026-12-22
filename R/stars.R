@@ -146,8 +146,14 @@ xql_axis_values <- function(coordinate, py) {
         calendar
       ), call. = FALSE)
     }
-    text <- reticulate::py_to_r(coordinate$dt$strftime("%Y-%m-%d %H:%M:%S.%f")$values$tolist())
-    return(as.POSIXct(unlist(text), tz = "UTC", format = "%Y-%m-%d %H:%M:%OS"))
+    # Elapsed seconds in the source calendar keep Julian dates before the
+    # 1582 changeover on the correct instant; POSIXct is proleptic Gregorian.
+    cftime <- reticulate::import("cftime", convert = FALSE)
+    seconds <- cftime$date2num(
+      coordinate$values, "seconds since 1970-01-01", calendar = calendar
+    )
+    seconds <- as.numeric(reticulate::py_to_r(seconds))
+    return(as.POSIXct(seconds, tz = "UTC", origin = "1970-01-01"))
   }
   values <- reticulate::py_to_r(coordinate$values)
   if (!is.numeric(values)) {
