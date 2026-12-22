@@ -28,12 +28,16 @@ setMethod("dbIsValid", "xql_connection", function(dbObj, ...) {
 })
 
 setMethod("dbDisconnect", "xql_connection", function(conn, ...) {
-  # Release the Arrow streams of results the caller left open.
-  for (state in as.list(conn@state$results)) {
-    xql_result_release(state)
-  }
+  # Release the Arrow streams of results the caller left open. The connection
+  # is closed and every result released even if one release fails.
+  results <- as.list(conn@state$results)
   conn@state$results <- new.env(parent = emptyenv())
   conn@state$context <- NULL
+  for (state in results) {
+    tryCatch(xql_result_release(state), error = function(e) {
+      warning("Could not release a result: ", conditionMessage(e), call. = FALSE)
+    })
+  }
   TRUE
 })
 

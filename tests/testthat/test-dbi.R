@@ -75,6 +75,17 @@ test_that("clear and disconnect invalidate query results", {
   expect_true(DBI::dbClearResult(active))
 })
 
+test_that("disconnect closes the connection when a release fails", {
+  conn <- dbi_fixture()
+  statement <- 'SELECT v FROM "toy table"'
+  broken <- DBI::dbSendQuery(conn, statement)
+  other <- DBI::dbSendQuery(conn, statement)
+  broken@state$buffer <- list(close = function() stop("boom"))
+  expect_warning(DBI::dbDisconnect(conn), "boom")
+  expect_false(DBI::dbIsValid(conn))
+  expect_null(other@state$buffer)
+})
+
 test_that("dbplyr filters and groups a registered Dataset", {
   conn <- dbi_fixture()
   on.exit(DBI::dbDisconnect(conn))
