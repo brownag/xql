@@ -33,10 +33,16 @@ setMethod("dbDisconnect", "xql_connection", function(conn, ...) {
   results <- as.list(conn@state$results)
   conn@state$results <- new.env(parent = emptyenv())
   conn@state$context <- NULL
+  failures <- character()
   for (state in results) {
     tryCatch(xql_result_release(state), error = function(e) {
-      warning("Could not release a result: ", conditionMessage(e), call. = FALSE)
+      failures <<- c(failures, conditionMessage(e))
     })
+  }
+  # Warn after the loop, so an escalated warning cannot skip a release.
+  if (length(failures)) {
+    warning("Could not release a result: ", paste(failures, collapse = "; "),
+            call. = FALSE)
   }
   TRUE
 })
@@ -52,13 +58,8 @@ setMethod("dbGetInfo", "xql_connection", function(dbObj, ...) {
   )
 })
 
-# Tables in the default schema are listed by name; tables in the per-dataset
-# schemas created for multiple dimension groups are listed as `schema.table`.
-xql_table_key <- function(schema, table) {
-  if (identical(schema, "public")) table else paste0(schema, ".", table)
-}
-
-setMethod("dbListTables", "xql_connection", function(conn, ...) {
+# Schema and table names in the default catalog, without information_schema.
+xql_tables <- function(conn) {
   if (!dbIsValid(conn)) {
     stop("Connection is closed.", call. = FALSE)
   }
@@ -66,10 +67,20 @@ setMethod("dbListTables", "xql_connection", function(conn, ...) {
   py <- reticulate::import_builtins(convert = FALSE)
   names_of <- function(x) as.character(unlist(reticulate::py_to_r(py$list(x$names()))))
   schemas <- setdiff(names_of(catalog), "information_schema")
-  tables <- unlist(lapply(schemas, function(schema) {
-    xql_table_key(schema, names_of(catalog$schema(schema)))
-  }))
-  sort(as.character(tables))
+  tables <- lapply(schemas, function(schema) names_of(catalog$schema(schema)))
+  data.frame(
+    schema = rep(schemas, lengths(tables)),
+    table = as.character(unlist(tables)),
+    stringsAsFactors = FALSE
+  )
+}
+
+# Tables in the default schema are listed by name; tables in the per-dataset
+# schemas created for multiple dimension groups are listed as `schema.table`.
+setMethod("dbListTables", "xql_connection", function(conn, ...) {
+  tables <- xql_tables(conn)
+  public <- tables$schema == "public"
+  sort(ifelse(public, tables$table, paste0(tables$schema, ".", tables$table)))
 })
 
 setMethod("dbExistsTable", c("xql_connection", "character"), function(conn, name, ...) {
@@ -81,9 +92,12 @@ setMethod("dbExistsTable", c("xql_connection", "character"), function(conn, name
 
 setMethod("dbExistsTable", c("xql_connection", "Id"), function(conn, name, ...) {
   parts <- name@name
-  table <- parts[["table"]]
+  if ("catalog" %in% names(parts) && !identical(parts[["catalog"]], "datafusion")) {
+    stop("Only the default catalog `datafusion` is supported.", call. = FALSE)
+  }
   schema <- if ("schema" %in% names(parts)) parts[["schema"]] else "public"
-  xql_table_key(schema, table) %in% dbListTables(conn)
+  tables <- xql_tables(conn)
+  any(tables$schema == schema & tables$table == parts[["table"]])
 })
 
 #' Register an xarray Dataset

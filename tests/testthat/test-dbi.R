@@ -87,6 +87,19 @@ test_that("disconnect closes the connection when a release fails", {
   expect_true(DBI::dbClearResult(broken))
 })
 
+test_that("disconnect releases every result when warnings are errors", {
+  conn <- dbi_fixture()
+  statement <- 'SELECT v FROM "toy table"'
+  broken <- DBI::dbSendQuery(conn, statement)
+  other <- DBI::dbSendQuery(conn, statement)
+  broken@state$buffer <- list(close = function() stop("boom"))
+  old <- options(warn = 2)
+  on.exit(options(old), add = TRUE)
+  expect_error(DBI::dbDisconnect(conn), "boom")
+  expect_false(DBI::dbIsValid(conn))
+  expect_null(other@state$buffer)
+})
+
 test_that("dbplyr filters and groups a registered Dataset", {
   conn <- dbi_fixture()
   on.exit(DBI::dbDisconnect(conn))
@@ -313,6 +326,10 @@ test_that("DBI metadata methods describe tables and results", {
   expect_true(DBI::dbExistsTable(conn, DBI::Id(schema = "multi", table = "j")))
   expect_true(DBI::dbExistsTable(conn, DBI::Id(table = "grid")))
   expect_false(DBI::dbExistsTable(conn, "missing"))
+  expect_false(DBI::dbExistsTable(conn, DBI::Id(schema = "public", table = "multi.i")))
+  expect_true(DBI::dbExistsTable(conn, DBI::Id(catalog = "datafusion", schema = "public", table = "grid")))
+  expect_error(DBI::dbExistsTable(conn, DBI::Id(catalog = "missing", schema = "public", table = "grid")),
+               "default catalog")
 
   info <- DBI::dbGetInfo(conn)
   expect_identical(info$dbname, "xarray-sql")
