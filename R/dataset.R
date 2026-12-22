@@ -294,6 +294,10 @@ as_xql_dataset.stars <- function(x, ...) {
     lapply(dims, function(d) stars::st_get_dimension_values(x, d)),
     dims
   )
+  coord_units <- lapply(coords, function(v) {
+    if (inherits(v, "units")) units::deparse_unit(v) else NULL
+  })
+  coords <- lapply(coords, function(v) if (inherits(v, "units")) units::drop_units(v) else v)
   vars <- unclass(x)
   var_names <- names(vars)
   if (is.null(var_names) || any(!nzchar(var_names))) {
@@ -308,9 +312,11 @@ as_xql_dataset.stars <- function(x, ...) {
   crs <- sf::st_crs(x)
   attrs <- if (is.na(crs)) NULL else list(crs_wkt = crs$wkt)
   dataset <- build_xql_dataset(vars, coords = coords, dims = dims, attrs = attrs)
-  for (name in names(var_units)) {
-    if (!is.null(var_units[[name]])) {
-      dataset$py[[name]]$attrs$update(reticulate::dict(units = var_units[[name]]))
+  for (unit_set in list(var_units, coord_units)) {
+    for (name in names(unit_set)) {
+      if (!is.null(unit_set[[name]])) {
+        dataset$py[[name]]$attrs$update(reticulate::dict(units = unit_set[[name]]))
+      }
     }
   }
   dataset

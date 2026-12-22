@@ -22,6 +22,11 @@ carries this CF metadata:
 \details{
 \itemize{
 \item \code{units} on the variable become \link[units:units]{units} when parseable.
+\item \code{units} on dimension coordinates, such as depth in \code{cm}, become
+\link[units:units]{units} dimension values when parseable, except on the x
+and y axes: \code{stars} keeps one reference system per dimension, so x and y
+take their units from the CRS. xql itself keeps coordinate \code{units} on
+every dimension.
 \item \code{datetime64} and standard-calendar \code{cftime} coordinates become \code{POSIXct}
 in UTC. Other \code{cftime} calendars are rejected.
 \item The CRS from the variable's \code{grid_mapping} (its \code{crs_wkt} or
