@@ -14,12 +14,14 @@ setMethod("dbSendQuery", c("xql_connection", "character"),
   new("xql_result", conn = conn, state = state)
 })
 
+# Detach first so a failed close is not retried by a later clear.
 xql_result_release <- function(state) {
-  if (!is.null(state$buffer)) {
-    state$buffer$close()
-  }
+  buffer <- state$buffer
   state$buffer <- NULL
   state$query <- NULL
+  if (!is.null(buffer)) {
+    buffer$close()
+  }
 }
 
 setMethod("dbIsValid", "xql_result", function(dbObj, ...) {

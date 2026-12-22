@@ -81,9 +81,10 @@ test_that("disconnect closes the connection when a release fails", {
   broken <- DBI::dbSendQuery(conn, statement)
   other <- DBI::dbSendQuery(conn, statement)
   broken@state$buffer <- list(close = function() stop("boom"))
-  expect_warning(DBI::dbDisconnect(conn), "boom")
+  expect_warning(DBI::dbDisconnect(conn), "Could not release a result: boom")
   expect_false(DBI::dbIsValid(conn))
   expect_null(other@state$buffer)
+  expect_true(DBI::dbClearResult(broken))
 })
 
 test_that("dbplyr filters and groups a registered Dataset", {
