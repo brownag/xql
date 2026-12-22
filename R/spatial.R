@@ -55,13 +55,7 @@ xql_filter_spatial <- function(x, x_col, y_col, polygon) {
   # Check the CRS from a zero-row query, which carries the grid's metadata,
   # before reading any cells.
   if (!is.na(polygon_crs)) {
-    template <- xql_query_to_dataset(utils::head(bounded, 0L))
-    variables <- reticulate::py_to_r(reticulate::import_builtins()$list(template$data_vars))
-    grid_crs <- if (length(variables) == 1L) {
-      xql_dataset_crs(template, variables[[1L]])
-    } else {
-      sf::st_crs(NA)
-    }
+    grid_crs <- xql_grid_crs(xql_query_to_dataset(utils::head(bounded, 0L)))
     if (!is.na(grid_crs) && polygon_crs != grid_crs) {
       stop("`polygon` and the grid use different CRSs; reproject `polygon` to the grid's CRS first.",
            call. = FALSE)

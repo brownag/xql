@@ -211,6 +211,22 @@ xql_dataset_crs <- function(ds, variable) {
   tryCatch(sf::st_crs(wkt), error = function(e) sf::st_crs(NA))
 }
 
+# The CRS xql_dataset_to_stars() would give `ds`: only a single-variable grid
+# whose x and y axes are both found carries one.
+xql_grid_crs <- function(ds) {
+  py <- reticulate::import_builtins(convert = FALSE)
+  variables <- reticulate::py_to_r(py$list(ds$data_vars))
+  if (length(variables) != 1L) {
+    return(sf::st_crs(NA))
+  }
+  axes <- as.character(reticulate::py_to_r(ds[[variables[[1L]]]]$dims))
+  raster_axes <- c(xql_find_axis(ds, axes, "X"), xql_find_axis(ds, axes, "Y"))
+  if (anyNA(raster_axes) || raster_axes[[1L]] == raster_axes[[2L]]) {
+    return(sf::st_crs(NA))
+  }
+  xql_dataset_crs(ds, variables[[1L]])
+}
+
 xql_crs_wkt <- function(attrs) {
   for (key in c("crs_wkt", "spatial_ref")) {
     wkt <- reticulate::py_to_r(attrs$get(key))

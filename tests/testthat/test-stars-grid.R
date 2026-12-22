@@ -242,6 +242,13 @@ test_that("the CRS survives raster axes not named x and y", {
   expect_null(reticulate::py_to_r(dataset$py$attrs$get("crs_wkt")))
   back <- xql_dataset_to_stars(dataset$py)
   expect_true(sf::st_crs(back) == sf::st_crs(32610))
+  # Registration folds the grid-mapping coordinate into the variable.
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "eastnorth", dataset)
+  expect_false("spatial_ref" %in% DBI::dbListFields(conn, "eastnorth"))
+  registered <- xql_as_stars(dplyr::tbl(conn, "eastnorth"))
+  expect_true(sf::st_crs(registered) == sf::st_crs(32610))
 })
 
 test_that("stars grids round-trip units and CRS through as_xql_dataset()", {

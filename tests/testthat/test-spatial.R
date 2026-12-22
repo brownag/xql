@@ -141,6 +141,16 @@ test_that("polygon masks reject a CRS that differs from the grid's", {
   expect_match(queries, "LIMIT 0")
   expect_s3_class(xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt, crs = 4326)), "stars")
   expect_s3_class(xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt)), "stars")
+  # A grid whose x and y axes are not found carries no CRS, as in xql_as_stars().
+  unnamed <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('b', 'a'), [[1.0, 2.0], [3.0, 4.0]], {'crs_wkt': 'EPSG:4326'})},
+    coords={'b': [10.0, 20.0], 'a': [100.0, 120.0]},
+  ))", convert = FALSE)
+  xql_register(conn, "unnamed", unnamed)
+  expect_s3_class(
+    xql_filter_spatial(dplyr::tbl(conn, "unnamed"), "a", "b", sf::st_as_sfc(wkt, crs = 3857)),
+    "stars"
+  )
   # Equivalent CRSs written differently are accepted.
   expect_s3_class(
     xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt, crs = "OGC:CRS84")),
