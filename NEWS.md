@@ -10,10 +10,11 @@ Initial release.
 - Bounded zero-copy Arrow streaming with `nanoarrow`/`arrow` in the native
   result schema (requesting a different schema reads the full result before
   casting) and incremental result retrieval with `dbFetch()`. Nanosecond
-  timestamp and duration columns, nested ones included, convert to `POSIXct`
-  and `difftime` at microsecond precision, with a warning only when
-  sub-microsecond data is truncated. `options(xql.timestamp = "nanotime")`
-  returns exact `nanotime` and `nanoduration` values instead.
+  timestamp and duration columns, including those nested in struct and list
+  columns, convert to `POSIXct` and `difftime` at microsecond precision, with
+  a warning only when sub-microsecond data is truncated. `options(xql.timestamp = "nanotime")`,
+  read when a query is sent, returns exact `nanotime` and `nanoduration`
+  values instead.
 - DBI metadata methods: `dbListTables()`, `dbExistsTable()`, `dbGetInfo()`,
   `dbGetStatement()`, `dbGetRowCount()`, and `dbColumnInfo()`.
   They error on a cleared result. `dbDisconnect()` releases results left open.
