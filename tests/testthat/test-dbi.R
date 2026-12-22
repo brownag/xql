@@ -53,14 +53,53 @@ test_that("clear and disconnect invalidate query results", {
   expect_true(DBI::dbIsValid(cleared))
   expect_true(DBI::dbClearResult(cleared))
   expect_false(DBI::dbIsValid(cleared))
-  expect_error(DBI::dbFetch(cleared), "Result is closed")
+  for (method in list(DBI::dbFetch, DBI::dbHasCompleted, DBI::dbGetRowCount,
+                      DBI::dbGetStatement, DBI::dbGetInfo, DBI::dbColumnInfo)) {
+    expect_error(method(cleared), "Result is closed")
+  }
   expect_true(DBI::dbIsValid(active))
+  expect_identical(ls(conn@state$results), active@state$id)
+  # A result read to the end leaves the registry without a clear.
+  read <- DBI::dbSendQuery(conn, statement)
+  DBI::dbFetch(read)
+  expect_true(DBI::dbHasCompleted(read))
+  expect_identical(ls(conn@state$results), active@state$id)
   expect_true(DBI::dbDisconnect(conn))
+  # Disconnecting releases the stream of a result left open.
+  expect_null(active@state$buffer)
+  expect_length(ls(conn@state$results), 0L)
   expect_false(DBI::dbIsValid(conn))
   expect_false(DBI::dbIsValid(active))
   expect_error(DBI::dbFetch(active), "Result is closed")
   expect_error(DBI::dbSendQuery(conn, statement), "Connection is closed")
   expect_true(DBI::dbClearResult(active))
+})
+
+test_that("disconnect closes the connection when a release fails", {
+  conn <- dbi_fixture()
+  statement <- 'SELECT v FROM "toy table"'
+  broken <- DBI::dbSendQuery(conn, statement)
+  other <- DBI::dbSendQuery(conn, statement)
+  broken@state$buffer <- list(close = function() stop("boom"))
+  expect_warning(DBI::dbDisconnect(conn), "Could not release a result: boom")
+  expect_false(DBI::dbIsValid(conn))
+  expect_null(other@state$buffer)
+  expect_true(DBI::dbClearResult(broken))
+})
+
+test_that("disconnect releases every result when warnings are errors", {
+  conn <- dbi_fixture()
+  statement <- 'SELECT v FROM "toy table"'
+  # Several open results, so some are released after the failing one
+  # whatever order the registry returns them in.
+  broken <- DBI::dbSendQuery(conn, statement)
+  others <- lapply(1:5, function(i) DBI::dbSendQuery(conn, statement))
+  broken@state$buffer <- list(close = function() stop("boom"))
+  old <- options(warn = 2)
+  on.exit(options(old), add = TRUE)
+  expect_error(DBI::dbDisconnect(conn), "boom")
+  expect_false(DBI::dbIsValid(conn))
+  for (res in others) expect_null(res@state$buffer)
 })
 
 test_that("dbplyr filters and groups a registered Dataset", {
@@ -242,4 +281,77 @@ test_that("fetching a prefix reads fewer chunks than a full fetch", {
     expect_equal(small$rows$value, c(0, 1))
     expect_equal(small$reads, full$reads)
   })
+})
+
+test_that("nanosecond timestamps collect as POSIXct without precision warnings", {
+  skip_if_no_xql()
+  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('time',), [1.0, 2.0])},
+    coords={'time': __import__('numpy').array(
+      ['2024-01-01T00:00:00.000001500', '2024-01-02T12:30:00.250000000'],
+      dtype='datetime64[ns]')},
+  ))", convert = FALSE)
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "times", dataset)
+
+  expect_no_warning(rows <- dplyr::collect(dplyr::arrange(dplyr::tbl(conn, "times"), time)))
+  expect_s3_class(rows$time, "POSIXct")
+  start <- as.numeric(as.POSIXct("2024-01-01", tz = "UTC"))
+  # Microseconds survive; the sub-microsecond 500 ns are truncated.
+  expect_equal(round((as.numeric(rows$time) - start) * 1e6), c(1, 131400250000))
+
+  res <- DBI::dbSendQuery(conn, "SELECT time FROM times")
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+  expect_no_warning(fetched <- DBI::dbFetch(res, n = 1))
+  expect_s3_class(fetched$time, "POSIXct")
+
+  if (requireNamespace("arrow", quietly = TRUE)) {
+    table <- arrow::as_arrow_table(dplyr::tbl(conn, "times"))
+    expect_identical(table$schema$time$type$unit(), 3L)
+  }
+})
+
+test_that("DBI metadata methods describe tables and results", {
+  skip_if_no_xql()
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  expect_identical(DBI::dbListTables(conn), character(0))
+  xql_register(conn, "grid", xql_dataset(v = c(1, 2, 3), coords = list(i = 1:3)))
+  multi <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'a': (('i',), [1.0, 2.0]), 'b': (('j',), [3.0])}, coords={'i': [1, 2], 'j': [1]}))",
+    convert = FALSE)
+  xql_register(conn, "multi", multi)
+
+  expect_identical(DBI::dbListTables(conn), c("grid", "multi.i", "multi.j"))
+  expect_true(DBI::dbExistsTable(conn, "grid"))
+  expect_true(DBI::dbExistsTable(conn, "multi.i"))
+  expect_true(DBI::dbExistsTable(conn, DBI::Id(schema = "multi", table = "j")))
+  expect_true(DBI::dbExistsTable(conn, DBI::Id(table = "grid")))
+  expect_false(DBI::dbExistsTable(conn, "missing"))
+  expect_false(DBI::dbExistsTable(conn, DBI::Id(schema = "public", table = "multi.i")))
+  expect_true(DBI::dbExistsTable(conn, DBI::Id(catalog = "datafusion", schema = "public", table = "grid")))
+  expect_error(DBI::dbExistsTable(conn, DBI::Id(catalog = "missing", schema = "public", table = "grid")),
+               "default catalog")
+
+  info <- DBI::dbGetInfo(conn)
+  expect_identical(info$dbname, "xarray-sql")
+  expect_true(nzchar(info$db.version))
+
+  statement <- "SELECT i, v FROM grid ORDER BY i"
+  res <- DBI::dbSendQuery(conn, statement)
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+  expect_identical(DBI::dbGetStatement(res), statement)
+  expect_identical(DBI::dbColumnInfo(res)$name, c("i", "v"))
+  expect_identical(DBI::dbColumnInfo(res)$type[[2L]], "numeric")
+  expect_identical(DBI::dbGetRowCount(res), 0)
+  DBI::dbFetch(res, n = 2)
+  expect_identical(DBI::dbGetRowCount(res), 2)
+  expect_identical(DBI::dbGetInfo(res)$row.count, 2)
+  DBI::dbFetch(res)
+  expect_identical(DBI::dbGetRowCount(res), 3)
+  expect_true(DBI::dbGetInfo(res)$has.completed)
+
+  DBI::dbDisconnect(conn)
+  expect_error(DBI::dbListTables(conn), "Connection is closed")
 })

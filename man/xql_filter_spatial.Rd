@@ -27,7 +27,8 @@ polygon boundaries, including hole boundaries, are retained. Centers inside
 holes or outside the polygon are masked with \code{NA}.
 }
 \details{
-The polygon must already use the grid's native coordinates. CRS metadata
-is ignored; reprojection and polygons crossing a coordinate seam are
-unsupported. The query must meet the grid requirements of \code{\link[=xql_as_stars]{xql_as_stars()}}.
+The polygon must already use the grid's native coordinates. If both the
+polygon and the grid carry a CRS and they differ, the function errors;
+reprojection and polygons crossing a coordinate seam are unsupported. The
+query must meet the grid requirements of \code{\link[=xql_as_stars]{xql_as_stars()}}.
 }

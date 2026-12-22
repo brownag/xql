@@ -225,3 +225,83 @@ test_that("standard-calendar cftime axes keep Julian dates before 1582", {
   expect_false(anyNA(time))
   expect_equal(diff(as.numeric(time)), c(day, day))
 })
+
+test_that("the CRS survives raster axes not named x and y", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  grid <- stars::st_as_stars(matrix(as.numeric(1:4), 2))
+  grid <- stars::st_set_dimensions(grid, names = c("easting", "northing"))
+  sf::st_crs(grid) <- 32610
+  dataset <- as_xql_dataset(grid)
+  expect_identical(reticulate::py_to_r(dataset$py$easting$attrs$get("axis")), "X")
+  expect_identical(reticulate::py_to_r(dataset$py$northing$attrs$get("axis")), "Y")
+  back <- xql_dataset_to_stars(dataset$py)
+  expect_true(sf::st_crs(back) == sf::st_crs(32610))
+})
+
+test_that("stars grids round-trip units and CRS through as_xql_dataset()", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'t': (('y', 'x'), [[1.0, 2.0], [3.0, 4.0]], {'units': 'm s-1', 'crs_wkt': 'EPSG:32610'})},
+    coords={'y': [10.0, 20.0], 'x': [100.0, 120.0]},
+  ))", convert = FALSE)
+  first <- xql_dataset_to_stars(dataset)
+
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "roundtrip", as_xql_dataset(first))
+  second <- xql_as_stars(dplyr::tbl(conn, "roundtrip"))
+
+  expect_identical(units(second$t), units(first$t))
+  expect_true(sf::st_crs(second) == sf::st_crs(32610))
+  expect_equal(as.vector(units::drop_units(second$t)), as.vector(units::drop_units(first$t)))
+  expect_equal(
+    stars::st_get_dimension_values(second, "x", center = TRUE),
+    stars::st_get_dimension_values(first, "x", center = TRUE)
+  )
+})
+
+test_that("coordinate units survive SQL and reach non-spatial stars dimensions", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'clay': (('depth', 'lat', 'lon'), [[[1.0, 2.0]], [[3.0, 4.0]], [[5.0, 6.0]]],
+              {'units': '%', 'crs_wkt': 'EPSG:4326'})},
+    coords={'depth': ('depth', [0.0, 5.0, 30.0], {'units': 'cm'}),
+            'lat': ('lat', [40.0], {'units': 'degrees_north'}),
+            'lon': ('lon', [-120.0, -119.0], {'units': 'degrees_east'})},
+  ))", convert = FALSE)
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "soil", dataset)
+  query <- dplyr::filter(dplyr::tbl(conn, "soil"), depth >= 5)
+
+  # xql keeps coordinate units on every dimension.
+  ds <- xql_query_to_dataset(query)
+  expect_identical(reticulate::py_to_r(ds$depth$attrs$get("units")), "cm")
+  expect_identical(reticulate::py_to_r(ds$lon$attrs$get("units")), "degrees_east")
+
+  cube <- xql_as_stars(query)
+  depth <- stars::st_get_dimension_values(cube, "depth", center = TRUE)
+  expect_s3_class(depth, "units")
+  expect_identical(units::deparse_unit(depth), "cm")
+  expect_equal(as.numeric(depth), c(5, 30))
+  # Irregular depths keep exact centers through the point-value correction.
+  full <- xql_as_stars(dplyr::tbl(conn, "soil"))
+  full_depth <- stars::st_get_dimension_values(full, "depth", center = TRUE)
+  expect_equal(as.numeric(full_depth), c(0, 5, 30))
+  expect_identical(units::deparse_unit(full_depth), "cm")
+  # x/y take their units from the CRS.
+  expect_true(sf::st_crs(cube) == sf::st_crs(4326))
+  expect_false(inherits(stars::st_get_dimension_values(cube, "lon", center = TRUE), "units"))
+
+  # The depth units round-trip through as_xql_dataset().
+  back <- as_xql_dataset(cube)
+  expect_identical(reticulate::py_to_r(back$py$depth$attrs$get("units")), "cm")
+  again <- xql_dataset_to_stars(back$py)
+  expect_identical(
+    units::deparse_unit(stars::st_get_dimension_values(again, "depth", center = TRUE)),
+    "cm"
+  )
+})

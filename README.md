@@ -159,6 +159,8 @@ DBI::dbGetQuery(conn, "SELECT y, AVG(v) AS mean_v FROM grid GROUP BY y")
 batches. For queries that can stream, such as filters and projections
 without an `ORDER BY` or aggregate, the first batches may read only the
 chunks they need; fetching also reads one batch ahead.
+`DBI::dbListTables()` lists registered tables, and
+`DBI::dbExistsTable()` checks whether one exists.
 
 ### Get results in other forms
 
@@ -171,9 +173,11 @@ chunks they need; fetching also reads one batch ahead.
 
 `xql_as_stars()` supports one numeric variable on a regular
 (rectilinear) grid. It keeps the axis order and cell centers, the
-variable’s `units`, time axes as `POSIXct`, and the coordinate reference
-system (CRS) from a CF `grid_mapping` variable. See `vignette("xql")`
-for an end-to-end example.
+variable’s `units`, time axes as `POSIXct`, the coordinate reference
+system (CRS) from a CF `grid_mapping` variable, and coordinate `units`
+on dimensions other than x and y, such as depth in `cm`. In `stars`, x
+and y take their units from the CRS. See `vignette("xql")` for an
+end-to-end example.
 
 ### Filter by location
 
@@ -232,7 +236,8 @@ xql_filter_spatial(query, "x", "y", polygon)
 - `xql_filter_spatial()` first narrows the query to the polygon’s
   bounding box in the engine, then keeps the cells whose centers fall
   inside the polygon (boundaries included) and returns a `stars` grid.
-  It does not handle polygons that cross a coordinate seam.
+  It does not reproject: a polygon whose CRS differs from the grid’s is
+  an error. It does not handle polygons that cross a coordinate seam.
 
 ### Inspect a query
 

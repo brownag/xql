@@ -7,6 +7,11 @@
 #' carries this CF metadata:
 #'
 #' - `units` on the variable become [units][units::units] when parseable.
+#' - `units` on dimension coordinates, such as depth in `cm`, become
+#'   [units][units::units] dimension values when parseable, except on the x
+#'   and y axes: `stars` keeps one reference system per dimension, so x and y
+#'   take their units from the CRS. xql itself keeps coordinate `units` on
+#'   every dimension.
 #' - `datetime64` and standard-calendar `cftime` coordinates become `POSIXct`
 #'   in UTC. Other `cftime` calendars are rejected.
 #' - The CRS from the variable's `grid_mapping` (its `crs_wkt` or
@@ -81,6 +86,14 @@ xql_dataset_to_stars <- function(ds) {
   } else if (raster_axes[[1L]] == raster_axes[[2L]]) {
     stop(unsupported, call. = FALSE)
   }
+  # stars keeps one refsys per dimension, so x/y units come from the CRS; every
+  # other numeric dimension, such as depth, carries its coordinate units.
+  for (axis in setdiff(axes, raster_axes)) {
+    if (!inherits(coordinates[[axis]], "POSIXct")) {
+      unit <- reticulate::py_to_r(ds$coords[[axis]]$attrs$get("units"))
+      coordinates[[axis]] <- xql_with_units(coordinates[[axis]], unit)
+    }
+  }
   # Placeholder names keep dimension names from binding to st_dimensions()
   # arguments such as `cell_midpoints` or `point`.
   placeholders <- paste0(".xql_dim", seq_along(axes))
@@ -106,15 +119,7 @@ xql_dataset_to_stars <- function(ds) {
   }
 
   attrs <- ds[[variable]]$attrs
-  unit <- reticulate::py_to_r(attrs$get("units"))
-  if (is.character(unit) && length(unit) == 1L) {
-    # CF unit strings that udunits cannot parse stay plain numbers.
-    with_units <- tryCatch(
-      units::set_units(grid[[variable]], unit, mode = "standard"),
-      error = function(e) NULL
-    )
-    if (!is.null(with_units)) grid[[variable]] <- with_units
-  }
+  grid[[variable]] <- xql_with_units(grid[[variable]], reticulate::py_to_r(attrs$get("units")))
   wkt <- xql_crs_wkt(attrs)
   if (is.null(wkt)) wkt <- xql_crs_wkt(ds$attrs)
   if (!is.null(wkt) && !anyNA(raster_axes)) {
@@ -123,6 +128,18 @@ xql_dataset_to_stars <- function(ds) {
     if (!is.null(crs) && !is.na(crs)) sf::st_crs(grid) <- crs
   }
   grid
+}
+
+# CF unit strings that udunits cannot parse leave the values unchanged.
+xql_with_units <- function(values, unit) {
+  if (!is.character(unit) || length(unit) != 1L) {
+    return(values)
+  }
+  with_units <- tryCatch(
+    units::set_units(values, unit, mode = "standard"),
+    error = function(e) NULL
+  )
+  if (is.null(with_units)) values else with_units
 }
 
 xql_axis_values <- function(coordinate, py) {
