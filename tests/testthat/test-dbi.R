@@ -276,3 +276,42 @@ test_that("nanosecond timestamps collect as POSIXct without precision warnings",
     expect_identical(table$schema$time$type$unit(), 3L)
   }
 })
+
+test_that("DBI metadata methods describe tables and results", {
+  skip_if_no_xql()
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "grid", xql_dataset(v = c(1, 2, 3), coords = list(i = 1:3)))
+  multi <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'a': (('i',), [1.0, 2.0]), 'b': (('j',), [3.0])}, coords={'i': [1, 2], 'j': [1]}))",
+    convert = FALSE)
+  xql_register(conn, "multi", multi)
+
+  expect_identical(DBI::dbListTables(conn), c("grid", "multi.i", "multi.j"))
+  expect_true(DBI::dbExistsTable(conn, "grid"))
+  expect_true(DBI::dbExistsTable(conn, "multi.i"))
+  expect_true(DBI::dbExistsTable(conn, DBI::Id(schema = "multi", table = "j")))
+  expect_true(DBI::dbExistsTable(conn, DBI::Id(table = "grid")))
+  expect_false(DBI::dbExistsTable(conn, "missing"))
+
+  info <- DBI::dbGetInfo(conn)
+  expect_identical(info$dbname, "xarray-sql")
+  expect_true(nzchar(info$db.version))
+
+  statement <- "SELECT i, v FROM grid ORDER BY i"
+  res <- DBI::dbSendQuery(conn, statement)
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+  expect_identical(DBI::dbGetStatement(res), statement)
+  expect_identical(DBI::dbColumnInfo(res)$name, c("i", "v"))
+  expect_identical(DBI::dbColumnInfo(res)$type[[2L]], "numeric")
+  expect_identical(DBI::dbGetRowCount(res), 0L)
+  DBI::dbFetch(res, n = 2)
+  expect_identical(DBI::dbGetRowCount(res), 2L)
+  expect_identical(DBI::dbGetInfo(res)$row.count, 2L)
+  DBI::dbFetch(res)
+  expect_identical(DBI::dbGetRowCount(res), 3L)
+  expect_true(DBI::dbGetInfo(res)$has.completed)
+
+  DBI::dbDisconnect(conn)
+  expect_error(DBI::dbListTables(conn), "Connection is closed")
+})
