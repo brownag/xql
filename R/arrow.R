@@ -58,10 +58,14 @@ def r_reader(reader, int64):
             if int64:
                 yield batch.cast(target)
                 continue
+            # The unsafe cast raises any real error; once it succeeds, the
+            # safe cast can fail only on dropped sub-microsecond parts.
             out = batch.cast(target, safe=False)
-            # Lossless exactly when the microsecond values cast back unchanged.
-            if not state['lost'] and not out.cast(source).equals(batch):
-                state['lost'] = True
+            if not state['lost']:
+                try:
+                    batch.cast(target)
+                except pa.ArrowInvalid:
+                    state['lost'] = True
             yield out
     return pa.RecordBatchReader.from_batches(target, batches()), kinds, state
 "

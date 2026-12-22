@@ -309,6 +309,16 @@ test_that("microsecond-resolution timestamps collect as POSIXct without warnings
   }
 })
 
+test_that("NaN values do not count as truncated time precision", {
+  skip_if_no_xql()
+  table <- reticulate::py_eval(r"((lambda pa: pa.table({
+    't': pa.array([1000, 2000], pa.timestamp('ns')),
+    'x': pa.array([float('nan'), 1.0]),
+  }))(__import__('pyarrow')))", convert = FALSE)
+  expect_no_warning(rows <- xql_table_to_data_frame(table))
+  expect_true(is.nan(rows$x[[1]]))
+})
+
 test_that("truncating sub-microsecond timestamps warns once per result", {
   skip_if_no_xql()
   conn <- ns_times_fixture(c("2024-01-01T00:00:00.000001500", "2024-01-02T12:30:00.25"))
