@@ -19,7 +19,8 @@ Initial release.
   dimensions such as depth, `datetime64` and standard-calendar `cftime` time
   axes, and the CRS from a `grid_mapping` variable. Files with a CF
   `grid_mapping` variable open with `xql_open()`. `as_xql_dataset()` on a
-  `stars` object writes units and the CRS back as CF attributes.
+  `stars` object writes units back as CF attributes and the CRS as a global
+  `crs_wkt` attribute (not a CF `grid_mapping` variable).
 - Native-coordinate bbox, longitude-seam, and planar polygon spatial filtering
   with `xql_filter_bbox()`, `xql_filter_longitude_bbox()`, and
   `xql_filter_spatial()`. `xql_filter_spatial()` rejects a polygon whose CRS
