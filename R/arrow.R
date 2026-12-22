@@ -15,28 +15,44 @@ xql_export_stream <- function(reader) {
 
 # R data frames cannot hold nanoseconds: POSIXct and difftime are doubles. For
 # R output, nanosecond timestamp and duration columns, nested ones included,
-# are cast in PyArrow to microseconds. A cast that would drop sub-microsecond
-# parts is redone unsafely and recorded, so the caller can warn.
+# are cast in PyArrow either to microseconds or, for nanotime output, to int64
+# counts. A microsecond cast that would drop sub-microsecond parts is redone
+# unsafely and recorded, so the caller can warn. `kinds` mirrors the schema
+# with "timestamp" or "duration" at each cast column ("[]" marks list items).
 xql_r_cast_code <- "
 import pyarrow as pa
 
-def _map(t):
+def _map(t, int64):
     if (pa.types.is_timestamp(t) or pa.types.is_duration(t)) and t.unit == 'ns':
-        return pa.timestamp('us', t.tz) if pa.types.is_timestamp(t) else pa.duration('us')
+        kind = 'timestamp' if pa.types.is_timestamp(t) else 'duration'
+        if int64:
+            return pa.int64(), kind
+        return (pa.timestamp('us', t.tz) if kind == 'timestamp' else pa.duration('us')), kind
     if pa.types.is_struct(t):
-        return pa.struct([f.with_type(_map(f.type)) for f in t])
-    if pa.types.is_list(t):
-        return pa.list_(t.value_field.with_type(_map(t.value_type)))
-    if pa.types.is_large_list(t):
-        return pa.large_list(t.value_field.with_type(_map(t.value_type)))
-    return t
+        fields, kinds = _fields(list(t), int64)
+        return pa.struct(fields), kinds
+    if pa.types.is_list(t) or pa.types.is_large_list(t):
+        value, kind = _map(t.value_type, int64)
+        make = pa.list_ if pa.types.is_list(t) else pa.large_list
+        return make(t.value_field.with_type(value)), (None if kind is None else {'[]': kind})
+    return t, None
 
-def r_reader(reader):
+def _fields(fields, int64):
+    out, kinds = [], {}
+    for f in fields:
+        t, kind = _map(f.type, int64)
+        out.append(f.with_type(t))
+        if kind is not None:
+            kinds[f.name] = kind
+    return out, (kinds or None)
+
+def r_reader(reader, int64):
     source = reader.schema
-    target = pa.schema([f.with_type(_map(f.type)) for f in source], metadata=source.metadata)
+    fields, kinds = _fields(list(source), int64)
+    target = pa.schema(fields, metadata=source.metadata)
     state = {'lost': False}
     if target.equals(source):
-        return reader, state
+        return reader, kinds, state
     def batches():
         for batch in reader:
             try:
@@ -44,7 +60,7 @@ def r_reader(reader):
             except pa.ArrowInvalid:
                 state['lost'] = True
                 yield batch.cast(target, safe=False)
-    return pa.RecordBatchReader.from_batches(target, batches()), state
+    return pa.RecordBatchReader.from_batches(target, batches()), kinds, state
 "
 
 xql_r_cast <- local({
@@ -60,22 +76,85 @@ xql_r_cast <- local({
   }
 })
 
-# A stream of R-convertible batches plus a converter that warns once if
-# sub-microsecond precision was dropped.
+xql_timestamp_nanotime <- function() {
+  mode <- getOption("xql.timestamp", "POSIXct")
+  if (!is.character(mode) || length(mode) != 1L || !mode %in% c("POSIXct", "nanotime")) {
+    stop('`options(xql.timestamp)` must be "POSIXct" or "nanotime".', call. = FALSE)
+  }
+  if (mode == "nanotime" && !requireNamespace("nanotime", quietly = TRUE)) {
+    stop('`options(xql.timestamp = "nanotime")` requires the nanotime package; ',
+         'install it with install.packages("nanotime").', call. = FALSE)
+  }
+  mode == "nanotime"
+}
+
+# Replace the leaves named in `kinds` using `leaf(value, kind)`, walking data
+# frame columns for structs and list elements for lists.
+xql_map_kinds <- function(x, kinds, leaf) {
+  if (is.character(kinds)) {
+    return(leaf(x, kinds))
+  }
+  if (!is.null(kinds[["[]"]])) {
+    return(lapply(x, xql_map_kinds, kinds[["[]"]], leaf))
+  }
+  for (name in names(kinds)) {
+    x[[name]] <- xql_map_kinds(x[[name]], kinds[[name]], leaf)
+  }
+  x
+}
+
+# The prototype nanoarrow converts to, with integer64 at each cast column. A
+# list prototype (a vctrs list_of) keeps its element prototype in "ptype".
+xql_int64_ptype <- function(ptype, kinds) {
+  if (is.character(kinds)) {
+    return(bit64::integer64())
+  }
+  if (!is.null(kinds[["[]"]])) {
+    attr(ptype, "ptype") <- xql_int64_ptype(attr(ptype, "ptype"), kinds[["[]"]])
+    return(ptype)
+  }
+  for (name in names(kinds)) {
+    ptype[[name]] <- xql_int64_ptype(ptype[[name]], kinds[[name]])
+  }
+  ptype
+}
+
+# R-convertible batches: `convert(x)` turns a batch or the whole stream into a
+# data frame and warns once if sub-microsecond precision was dropped.
 xql_r_stream <- function(producer) {
+  nanotime <- xql_timestamp_nanotime()
   pyarrow <- reticulate::import("pyarrow", convert = FALSE)
   reader <- pyarrow$RecordBatchReader$from_stream(producer)
-  out <- reticulate::py_get_item(xql_r_cast(), "r_reader")(reader)
-  state <- reticulate::py_get_item(out, 1L)
+  out <- reticulate::py_get_item(xql_r_cast(), "r_reader")(reader, nanotime)
+  kinds <- reticulate::py_to_r(reticulate::py_get_item(out, 1L))
+  state <- reticulate::py_get_item(out, 2L)
+  stream <- xql_export_stream(reticulate::py_get_item(out, 0L))
+  ptype <- NULL
+  if (nanotime && length(kinds)) {
+    # Ask nanoarrow for integer64 so the int64 counts convert exactly.
+    ptype <- nanoarrow::infer_nanoarrow_ptype(nanoarrow::infer_nanoarrow_schema(stream))
+    ptype <- xql_int64_ptype(ptype, kinds)
+  }
   warned <- FALSE
-  check <- function() {
+  convert <- function(x) {
+    rows <- if (inherits(x, "nanoarrow_array_stream")) {
+      nanoarrow::convert_array_stream(x, to = ptype)
+    } else {
+      nanoarrow::convert_array(x, to = ptype)
+    }
     if (!warned && reticulate::py_to_r(state$get("lost"))) {
       warned <<- TRUE
       warning("Sub-microsecond time precision was truncated; set ",
               "`options(xql.timestamp = \"nanotime\")` to keep it.", call. = FALSE)
     }
+    if (!is.null(ptype)) {
+      rows <- xql_map_kinds(rows, kinds, function(x, kind) {
+        if (kind == "timestamp") nanotime::nanotime(x) else nanotime::as.nanoduration(x)
+      })
+    }
+    rows
   }
-  list(stream = xql_export_stream(reticulate::py_get_item(out, 0L)), check = check)
+  list(stream = stream, convert = convert)
 }
 
 xql_as_nanoarrow_array_stream <- function(query) {

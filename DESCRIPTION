@@ -16,8 +16,10 @@ Imports:
     reticulate (>= 1.41.0)
 Suggests:
     arrow,
+    bit64,
     dplyr,
     knitr,
+    nanotime,
     rmarkdown,
     sf,
     stars,

@@ -226,10 +226,10 @@ test_that("a failed pull loses no rows on retry", {
 
   pull <- xql_pull_batch
   calls <- 0L
-  local_mocked_bindings(xql_pull_batch = function(stream) {
+  local_mocked_bindings(xql_pull_batch = function(stream, convert) {
     calls <<- calls + 1L
     if (calls == 2L) stop("pull failed")
-    pull(stream)
+    pull(stream, convert)
   })
   expect_error(DBI::dbFetch(res, n = -1), "pull failed")
   expect_equal(sort(DBI::dbFetch(res, n = -1)$v), 0:11 + 0)
@@ -244,10 +244,10 @@ test_that("a failed probe-ahead pull still returns the fetched rows", {
 
   pull <- xql_pull_batch
   calls <- 0L
-  local_mocked_bindings(xql_pull_batch = function(stream) {
+  local_mocked_bindings(xql_pull_batch = function(stream, convert) {
     calls <<- calls + 1L
     if (calls == 2L) stop("pull failed")
-    pull(stream)
+    pull(stream, convert)
   })
   first <- DBI::dbFetch(res, n = 3)
   expect_equal(nrow(first), 3L)
@@ -340,6 +340,47 @@ test_that("nested timestamps and durations convert at microsecond precision", {
   expect_equal(as.numeric(rows$s$t), 2e-6)
   expect_equal(as.numeric(rows$l[[1]]), c(3e-6, 4e-6))
   expect_equal(as.numeric(rows$d, units = "secs"), 5e-6)
+})
+
+test_that("the nanotime option keeps nanosecond precision", {
+  skip_if_no_xql()
+  skip_if_not_installed("nanotime")
+  conn <- ns_times_fixture(c("2024-01-01T00:00:00.000001500", "2024-01-02T12:30:00.25"))
+  on.exit(DBI::dbDisconnect(conn))
+  old <- options(xql.timestamp = "nanotime")
+  on.exit(options(old), add = TRUE)
+
+  expect_no_warning(rows <- dplyr::collect(dplyr::arrange(dplyr::tbl(conn, "times"), time)))
+  expect_s4_class(rows$time, "nanotime")
+  expect_identical(format(rows$time[1]), "2024-01-01T00:00:00.000001500+00:00")
+  res <- DBI::dbSendQuery(conn, "SELECT time FROM times")
+  on.exit(DBI::dbClearResult(res), add = TRUE, after = FALSE)
+  expect_identical(DBI::dbColumnInfo(res)$type, "nanotime")
+
+  table <- reticulate::py_eval(r"((lambda pa: pa.table({
+    's': pa.array([{'t': 2001}], pa.struct([('t', pa.timestamp('ns', 'UTC'))])),
+    'l': pa.array([[3001, 4001]], pa.list_(pa.timestamp('ns', 'UTC'))),
+    'd': pa.array([5001], pa.duration('ns')),
+    'n': pa.array([7], pa.int64()),
+  }))(__import__('pyarrow')))", convert = FALSE)
+  nested <- xql_table_to_data_frame(table)
+  expect_identical(as.character(bit64::as.integer64(nested$s$t)), "2001")
+  expect_identical(as.character(bit64::as.integer64(nested$l[[1]])), c("3001", "4001"))
+  expect_s4_class(nested$d, "nanoduration")
+  expect_identical(as.character(bit64::as.integer64(nested$d)), "5001")
+  # Plain int64 columns are not touched.
+  expect_identical(nested$n, 7)
+})
+
+test_that("the xql.timestamp option is validated", {
+  skip_if_no_xql()
+  old <- options(xql.timestamp = "seconds")
+  on.exit(options(old))
+  table <- reticulate::py_eval("__import__('pyarrow').table({'v': [1]})", convert = FALSE)
+  expect_error(xql_table_to_data_frame(table), "must be")
+  options(xql.timestamp = "nanotime")
+  local_mocked_bindings(requireNamespace = function(...) FALSE, .package = "base")
+  expect_error(xql_table_to_data_frame(table), "install.packages")
 })
 
 test_that("DBI metadata methods describe tables and results", {

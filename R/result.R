@@ -102,16 +102,14 @@ xql_arrow_buffer <- function(query) {
       stream <<- NULL
     }
   }
-  check <- NULL
+  convert <- NULL
   pull <- function() {
     if (is.null(stream)) {
       r <- xql_r_stream(query)
       stream <<- r$stream
-      check <<- r$check
+      convert <<- r$convert
     }
-    rows <- xql_pull_batch(stream)
-    check()
-    rows
+    xql_pull_batch(stream, convert)
   }
   empty <- function() {
     xql_table_to_data_frame(query$schema()$empty_table())
@@ -119,19 +117,18 @@ xql_arrow_buffer <- function(query) {
   xql_fetch_buffer(pull = pull, empty = empty, close = close_stream)
 }
 
-xql_pull_batch <- function(stream) {
+xql_pull_batch <- function(stream, convert) {
   batch <- stream$get_next()
   if (is.null(batch)) {
     return(NULL)
   }
-  nanoarrow::convert_array(batch)
+  convert(batch)
 }
 
 xql_table_to_data_frame <- function(table) {
   r <- xql_r_stream(table)
   on.exit(nanoarrow::nanoarrow_pointer_release(r$stream))
-  rows <- as.data.frame(r$stream)
-  r$check()
+  rows <- r$convert(r$stream)
   rownames(rows) <- NULL
   rows
 }
