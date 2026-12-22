@@ -126,10 +126,19 @@ test_that("polygon masks reject a CRS that differs from the grid's", {
   grid <- dplyr::tbl(conn, "crs_grid")
   wkt <- "POLYGON ((90 5, 130 5, 90 25, 90 5))"
 
+  # The mismatch is found from a zero-row query, before any cells are read.
+  queries <- character()
+  to_dataset <- xql_query_to_dataset
+  local_mocked_bindings(xql_query_to_dataset = function(x) {
+    queries <<- c(queries, xql_query_sql(x))
+    to_dataset(x)
+  })
   expect_error(
     xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt, crs = 3857)),
     "different CRSs"
   )
+  expect_length(queries, 1L)
+  expect_match(queries, "LIMIT 0")
   expect_s3_class(xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt, crs = 4326)), "stars")
   expect_s3_class(xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt)), "stars")
   # Equivalent CRSs written differently are accepted.

@@ -52,6 +52,21 @@ xql_filter_spatial <- function(x, x_col, y_col, polygon) {
                              as.numeric(bounds[c("xmin", "xmax")]),
                              as.numeric(bounds[c("ymin", "ymax")]))
   axes <- c(x_col, y_col)
+  # Check the CRS from a zero-row query, which carries the grid's metadata,
+  # before reading any cells.
+  if (!is.na(polygon_crs)) {
+    template <- xql_query_to_dataset(utils::head(bounded, 0L))
+    variables <- reticulate::py_to_r(reticulate::import_builtins()$list(template$data_vars))
+    grid_crs <- if (length(variables) == 1L) {
+      xql_dataset_crs(template, variables[[1L]])
+    } else {
+      sf::st_crs(NA)
+    }
+    if (!is.na(grid_crs) && polygon_crs != grid_crs) {
+      stop("`polygon` and the grid use different CRSs; reproject `polygon` to the grid's CRS first.",
+           call. = FALSE)
+    }
+  }
   ds <- xql_query_to_dataset(bounded)
   py <- reticulate::import_builtins(convert = FALSE)
   sizes <- reticulate::py_to_r(py$dict(ds$sizes))
@@ -63,11 +78,6 @@ xql_filter_spatial <- function(x, x_col, y_col, polygon) {
   }
 
   grid <- xql_dataset_to_stars(ds)
-  grid_crs <- sf::st_crs(grid)
-  if (!is.na(polygon_crs) && !is.na(grid_crs) && polygon_crs != grid_crs) {
-    stop("`polygon` and the grid use different CRSs; reproject `polygon` to the grid's CRS first.",
-         call. = FALSE)
-  }
   axis_positions <- match(axes, names(dim(grid)))
   centers <- lapply(axes, function(axis) {
     stars::st_get_dimension_values(grid, axis, center = TRUE)

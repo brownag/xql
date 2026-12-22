@@ -120,12 +120,9 @@ xql_dataset_to_stars <- function(ds) {
 
   attrs <- ds[[variable]]$attrs
   grid[[variable]] <- xql_with_units(grid[[variable]], reticulate::py_to_r(attrs$get("units")))
-  wkt <- xql_crs_wkt(attrs)
-  if (is.null(wkt)) wkt <- xql_crs_wkt(ds$attrs)
-  if (!is.null(wkt) && !anyNA(raster_axes)) {
-    # An unparseable CRS string leaves the grid without a CRS.
-    crs <- tryCatch(sf::st_crs(wkt), error = function(e) NULL)
-    if (!is.null(crs) && !is.na(crs)) sf::st_crs(grid) <- crs
+  crs <- xql_dataset_crs(ds, variable)
+  if (!is.na(crs) && !anyNA(raster_axes)) {
+    sf::st_crs(grid) <- crs
   }
   grid
 }
@@ -196,6 +193,17 @@ xql_find_axis <- function(ds, axes, which) {
   }
   match <- axes[tolower(axes) %in% names]
   if (length(match)) match[[1L]] else NA_character_
+}
+
+# The CRS from a variable's attributes or, failing that, the dataset's. An
+# unparseable CRS string counts as no CRS.
+xql_dataset_crs <- function(ds, variable) {
+  wkt <- xql_crs_wkt(ds[[variable]]$attrs)
+  if (is.null(wkt)) wkt <- xql_crs_wkt(ds$attrs)
+  if (is.null(wkt)) {
+    return(sf::st_crs(NA))
+  }
+  tryCatch(sf::st_crs(wkt), error = function(e) sf::st_crs(NA))
 }
 
 xql_crs_wkt <- function(attrs) {
