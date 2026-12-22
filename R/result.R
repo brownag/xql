@@ -6,7 +6,7 @@ setMethod("dbSendQuery", c("xql_connection", "character"),
   state <- new.env(parent = emptyenv())
   state$statement <- statement
   state$query <- xql_context_sql(conn, statement)
-  state$fetched <- 0L
+  state$fetched <- 0
   state$buffer <- xql_arrow_buffer(state$query)
   conn@state$next_result <- conn@state$next_result + 1L
   state$id <- as.character(conn@state$next_result)
@@ -41,14 +41,19 @@ setMethod("dbClearResult", "xql_result", function(res, ...) {
   TRUE
 })
 
-setMethod("dbHasCompleted", "xql_result", function(res, ...) {
-  dbIsValid(res) && res@state$buffer$done()
-})
-
-setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
+xql_result_check <- function(res) {
   if (!dbIsValid(res)) {
     stop("Result is closed.", call. = FALSE)
   }
+}
+
+setMethod("dbHasCompleted", "xql_result", function(res, ...) {
+  xql_result_check(res)
+  res@state$buffer$done()
+})
+
+setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
+  xql_result_check(res)
   rows <- res@state$buffer$take(n)
   res@state$fetched <- res@state$fetched + nrow(rows)
   if (res@state$buffer$done()) {
@@ -58,17 +63,17 @@ setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
 })
 
 setMethod("dbGetStatement", "xql_result", function(res, ...) {
+  xql_result_check(res)
   res@state$statement
 })
 
 setMethod("dbGetRowCount", "xql_result", function(res, ...) {
+  xql_result_check(res)
   res@state$fetched
 })
 
 setMethod("dbColumnInfo", "xql_result", function(res, ...) {
-  if (!dbIsValid(res)) {
-    stop("Result is closed.", call. = FALSE)
-  }
+  xql_result_check(res)
   ptype <- xql_table_to_data_frame(res@state$query$schema()$empty_table())
   data.frame(
     name = names(ptype),
@@ -78,6 +83,7 @@ setMethod("dbColumnInfo", "xql_result", function(res, ...) {
 })
 
 setMethod("dbGetInfo", "xql_result", function(dbObj, ...) {
+  xql_result_check(dbObj)
   list(
     statement = dbObj@state$statement,
     row.count = dbObj@state$fetched,

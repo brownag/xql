@@ -53,7 +53,10 @@ test_that("clear and disconnect invalidate query results", {
   expect_true(DBI::dbIsValid(cleared))
   expect_true(DBI::dbClearResult(cleared))
   expect_false(DBI::dbIsValid(cleared))
-  expect_error(DBI::dbFetch(cleared), "Result is closed")
+  for (method in list(DBI::dbFetch, DBI::dbHasCompleted, DBI::dbGetRowCount,
+                      DBI::dbGetStatement, DBI::dbGetInfo, DBI::dbColumnInfo)) {
+    expect_error(method(cleared), "Result is closed")
+  }
   expect_true(DBI::dbIsValid(active))
   expect_identical(ls(conn@state$results), active@state$id)
   # A result read to the end leaves the registry without a clear.
@@ -309,12 +312,12 @@ test_that("DBI metadata methods describe tables and results", {
   expect_identical(DBI::dbGetStatement(res), statement)
   expect_identical(DBI::dbColumnInfo(res)$name, c("i", "v"))
   expect_identical(DBI::dbColumnInfo(res)$type[[2L]], "numeric")
-  expect_identical(DBI::dbGetRowCount(res), 0L)
+  expect_identical(DBI::dbGetRowCount(res), 0)
   DBI::dbFetch(res, n = 2)
-  expect_identical(DBI::dbGetRowCount(res), 2L)
-  expect_identical(DBI::dbGetInfo(res)$row.count, 2L)
+  expect_identical(DBI::dbGetRowCount(res), 2)
+  expect_identical(DBI::dbGetInfo(res)$row.count, 2)
   DBI::dbFetch(res)
-  expect_identical(DBI::dbGetRowCount(res), 3L)
+  expect_identical(DBI::dbGetRowCount(res), 3)
   expect_true(DBI::dbGetInfo(res)$has.completed)
 
   DBI::dbDisconnect(conn)
