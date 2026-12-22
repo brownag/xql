@@ -55,7 +55,11 @@ test_that("clear and disconnect invalidate query results", {
   expect_false(DBI::dbIsValid(cleared))
   expect_error(DBI::dbFetch(cleared), "Result is closed")
   expect_true(DBI::dbIsValid(active))
+  expect_identical(ls(conn@state$results), active@state$id)
   expect_true(DBI::dbDisconnect(conn))
+  # Disconnecting releases the stream of a result left open.
+  expect_null(active@state$buffer)
+  expect_length(ls(conn@state$results), 0L)
   expect_false(DBI::dbIsValid(conn))
   expect_false(DBI::dbIsValid(active))
   expect_error(DBI::dbFetch(active), "Result is closed")

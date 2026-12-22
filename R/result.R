@@ -6,19 +6,30 @@ setMethod("dbSendQuery", c("xql_connection", "character"),
   state <- new.env(parent = emptyenv())
   state$query <- xql_context_sql(conn, statement)
   state$buffer <- xql_arrow_buffer(state$query)
+  conn@state$next_result <- conn@state$next_result + 1L
+  state$id <- as.character(conn@state$next_result)
+  assign(state$id, state, envir = conn@state$results)
   new("xql_result", conn = conn, state = state)
 })
+
+xql_result_release <- function(state) {
+  if (!is.null(state$buffer)) {
+    state$buffer$close()
+  }
+  state$buffer <- NULL
+  state$query <- NULL
+}
 
 setMethod("dbIsValid", "xql_result", function(dbObj, ...) {
   dbIsValid(dbObj@conn) && !is.null(dbObj@state$query)
 })
 
 setMethod("dbClearResult", "xql_result", function(res, ...) {
-  if (!is.null(res@state$buffer)) {
-    res@state$buffer$close()
+  xql_result_release(res@state)
+  results <- res@conn@state$results
+  if (!is.null(res@state$id) && exists(res@state$id, envir = results, inherits = FALSE)) {
+    rm(list = res@state$id, envir = results)
   }
-  res@state$buffer <- NULL
-  res@state$query <- NULL
   TRUE
 })
 

@@ -15,6 +15,8 @@ xql_connect <- function() {
   xql <- reticulate::import("xarray_sql", convert = FALSE)
   state <- new.env(parent = emptyenv())
   state$context <- xql$Context()
+  state$results <- new.env(parent = emptyenv())
+  state$next_result <- 0L
   new("xql_connection", state = state)
 }
 
@@ -26,6 +28,11 @@ setMethod("dbIsValid", "xql_connection", function(dbObj, ...) {
 })
 
 setMethod("dbDisconnect", "xql_connection", function(conn, ...) {
+  # Release the Arrow streams of results the caller left open.
+  for (state in as.list(conn@state$results)) {
+    xql_result_release(state)
+  }
+  conn@state$results <- new.env(parent = emptyenv())
   conn@state$context <- NULL
   TRUE
 })
