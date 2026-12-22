@@ -10,10 +10,10 @@ Initial release.
 - Bounded zero-copy Arrow streaming with `nanoarrow`/`arrow` in the native
   result schema (requesting a different schema reads the full result before
   casting) and incremental result retrieval with `dbFetch()`. Nanosecond
-  timestamps convert to `POSIXct` at microsecond precision without warnings.
+  timestamp columns convert to `POSIXct` at microsecond precision without warnings.
 - DBI metadata methods: `dbListTables()`, `dbExistsTable()`, `dbGetInfo()`,
   `dbGetStatement()`, `dbGetRowCount()`, and `dbColumnInfo()`.
-  `dbDisconnect()` releases results left open.
+  They error on a cleared result. `dbDisconnect()` releases results left open.
 - Rectilinear `stars` grid materialization preserving exact cell centers and
   CF metadata: variable `units`, coordinate `units` on non-spatial
   dimensions such as depth, `datetime64` and standard-calendar `cftime` time
