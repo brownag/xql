@@ -132,4 +132,9 @@ test_that("polygon masks reject a CRS that differs from the grid's", {
   )
   expect_s3_class(xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt, crs = 4326)), "stars")
   expect_s3_class(xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt)), "stars")
+  # Equivalent CRSs written differently are accepted.
+  expect_s3_class(
+    xql_filter_spatial(grid, "x", "y", sf::st_as_sfc(wkt, crs = "OGC:CRS84")),
+    "stars"
+  )
 })
