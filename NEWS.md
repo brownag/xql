@@ -9,14 +9,21 @@ Initial release.
   `matrix`, `array`, and `stars` inputs.
 - Bounded zero-copy Arrow streaming with `nanoarrow`/`arrow` in the native
   result schema (requesting a different schema reads the full result before
-  casting) and incremental result retrieval with `dbFetch()`.
+  casting) and incremental result retrieval with `dbFetch()`. Nanosecond
+  timestamps convert to `POSIXct` at microsecond precision without warnings.
+- DBI metadata methods: `dbListTables()`, `dbExistsTable()`, `dbGetInfo()`,
+  `dbGetStatement()`, `dbGetRowCount()`, and `dbColumnInfo()`.
+  `dbDisconnect()` releases results left open.
 - Rectilinear `stars` grid materialization preserving exact cell centers and
-  CF metadata: variable `units`, `datetime64` and standard-calendar `cftime`
-  time axes, and the CRS from a `grid_mapping` variable. Files with a CF
-  `grid_mapping` variable open with `xql_open()`.
+  CF metadata: variable `units`, coordinate `units` on non-spatial
+  dimensions such as depth, `datetime64` and standard-calendar `cftime` time
+  axes, and the CRS from a `grid_mapping` variable. Files with a CF
+  `grid_mapping` variable open with `xql_open()`. `as_xql_dataset()` on a
+  `stars` object writes units and the CRS back as CF attributes.
 - Native-coordinate bbox, longitude-seam, and planar polygon spatial filtering
   with `xql_filter_bbox()`, `xql_filter_longitude_bbox()`, and
-  `xql_filter_spatial()`.
+  `xql_filter_spatial()`. `xql_filter_spatial()` rejects a polygon whose CRS
+  differs from the grid's.
 - Query-plan inspection with `xql_explain()`.
 - A vignette, `vignette("xql")`, walks from a NetCDF file through `dplyr` to
   Arrow and `stars`.
