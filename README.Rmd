@@ -148,6 +148,9 @@ batches. For queries that can stream, such as filters and projections
 without an `ORDER BY` or aggregate, the first batches may read only the
 chunks they need; fetching also reads one batch ahead. `DBI::dbListTables()`
 lists registered tables, and `DBI::dbExistsTable()` checks whether one exists.
+A name such as `"multi.i"` cannot tell a dotted table name in the default
+schema from table `i` in schema `multi`; use `DBI::Id(schema = "multi",
+table = "i")` to be exact.
 
 ### Get results in other forms
 

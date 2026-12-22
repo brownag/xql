@@ -284,6 +284,14 @@ as_xql_dataset.data.frame <- function(x, dims, attrs = NULL, ...) {
   build_xql_dataset(var_list, coords = coords, dims = dims, attrs = attrs)
 }
 
+xql_unit_label <- function(x) {
+  if (inherits(x, "units")) units::deparse_unit(x) else NULL
+}
+
+xql_drop_units <- function(x) {
+  if (inherits(x, "units")) units::drop_units(x) else x
+}
+
 #' @export
 as_xql_dataset.stars <- function(x, ...) {
   if (!requireNamespace("stars", quietly = TRUE)) {
@@ -294,10 +302,8 @@ as_xql_dataset.stars <- function(x, ...) {
     lapply(dims, function(d) stars::st_get_dimension_values(x, d)),
     dims
   )
-  coord_units <- lapply(coords, function(v) {
-    if (inherits(v, "units")) units::deparse_unit(v) else NULL
-  })
-  coords <- lapply(coords, function(v) if (inherits(v, "units")) units::drop_units(v) else v)
+  coord_units <- lapply(coords, xql_unit_label)
+  coords <- lapply(coords, xql_drop_units)
   vars <- unclass(x)
   var_names <- names(vars)
   if (is.null(var_names) || any(!nzchar(var_names))) {
@@ -305,10 +311,8 @@ as_xql_dataset.stars <- function(x, ...) {
     names(vars) <- var_names
   }
   # Carry units as CF attributes so xql_as_stars() restores them.
-  var_units <- lapply(vars, function(v) {
-    if (inherits(v, "units")) units::deparse_unit(v) else NULL
-  })
-  vars <- lapply(vars, function(v) if (inherits(v, "units")) units::drop_units(v) else v)
+  var_units <- lapply(vars, xql_unit_label)
+  vars <- lapply(vars, xql_drop_units)
   dataset <- build_xql_dataset(vars, coords = coords, dims = dims)
   # Store the CRS as a CF grid-mapping coordinate that every variable names.
   crs <- sf::st_crs(x)
