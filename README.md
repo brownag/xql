@@ -174,6 +174,12 @@ table `i` in schema `multi`; use
 | `nanoarrow::as_nanoarrow_array_stream(query)` | a streaming Arrow reader |
 | `xql_as_stars(query)`                         | a `stars` grid           |
 
+R data frames hold times as doubles, so nanosecond timestamps and
+durations arrive at microsecond precision, with a warning if that drops
+data. Set `options(xql.timestamp = "nanotime")` to get exact `nanotime`
+values; this needs the `nanotime` package. Arrow outputs always keep
+nanoseconds.
+
 `xql_as_stars()` supports one numeric variable on a regular
 (rectilinear) grid. It keeps the axis order and cell centers, the
 variable’s `units`, time axes as `POSIXct`, the coordinate reference

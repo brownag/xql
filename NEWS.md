@@ -10,7 +10,10 @@ Initial release.
 - Bounded zero-copy Arrow streaming with `nanoarrow`/`arrow` in the native
   result schema (requesting a different schema reads the full result before
   casting) and incremental result retrieval with `dbFetch()`. Nanosecond
-  timestamp columns convert to `POSIXct` at microsecond precision without warnings.
+  timestamp and duration columns, nested ones included, convert to `POSIXct`
+  and `difftime` at microsecond precision, with a warning only when
+  sub-microsecond data is truncated. `options(xql.timestamp = "nanotime")`
+  returns exact `nanotime` and `nanoduration` values instead.
 - DBI metadata methods: `dbListTables()`, `dbExistsTable()`, `dbGetInfo()`,
   `dbGetStatement()`, `dbGetRowCount()`, and `dbColumnInfo()`.
   They error on a cleared result. `dbDisconnect()` releases results left open.
@@ -19,12 +22,12 @@ Initial release.
   dimensions such as depth, `datetime64` and standard-calendar `cftime` time
   axes, and the CRS from a `grid_mapping` variable. Files with a CF
   `grid_mapping` variable open with `xql_open()`. `as_xql_dataset()` on a
-  `stars` object writes units back as CF attributes and the CRS as a global
-  `crs_wkt` attribute (not a CF `grid_mapping` variable).
+  `stars` object writes units back as CF attributes and the CRS as a CF
+  `spatial_ref` grid-mapping coordinate.
 - Native-coordinate bbox, longitude-seam, and planar polygon spatial filtering
   with `xql_filter_bbox()`, `xql_filter_longitude_bbox()`, and
   `xql_filter_spatial()`. `xql_filter_spatial()` rejects a polygon whose CRS
-  differs from the grid's.
+  differs from the grid's before reading any cells.
 - Query-plan inspection with `xql_explain()`.
 - A vignette, `vignette("xql")`, walks from a NetCDF file through `dplyr` to
   Arrow and `stars`.
