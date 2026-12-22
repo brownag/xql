@@ -56,6 +56,11 @@ test_that("clear and disconnect invalidate query results", {
   expect_error(DBI::dbFetch(cleared), "Result is closed")
   expect_true(DBI::dbIsValid(active))
   expect_identical(ls(conn@state$results), active@state$id)
+  # A result read to the end leaves the registry without a clear.
+  read <- DBI::dbSendQuery(conn, statement)
+  DBI::dbFetch(read)
+  expect_true(DBI::dbHasCompleted(read))
+  expect_identical(ls(conn@state$results), active@state$id)
   expect_true(DBI::dbDisconnect(conn))
   # Disconnecting releases the stream of a result left open.
   expect_null(active@state$buffer)

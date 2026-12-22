@@ -26,12 +26,18 @@ setMethod("dbIsValid", "xql_result", function(dbObj, ...) {
   dbIsValid(dbObj@conn) && !is.null(dbObj@state$query)
 })
 
-setMethod("dbClearResult", "xql_result", function(res, ...) {
-  xql_result_release(res@state)
+# The connection tracks results only while their streams may be open, so a
+# dropped result can be collected once it has been read to the end.
+xql_result_forget <- function(res) {
   results <- res@conn@state$results
-  if (!is.null(res@state$id) && exists(res@state$id, envir = results, inherits = FALSE)) {
+  if (exists(res@state$id, envir = results, inherits = FALSE)) {
     rm(list = res@state$id, envir = results)
   }
+}
+
+setMethod("dbClearResult", "xql_result", function(res, ...) {
+  xql_result_forget(res)
+  xql_result_release(res@state)
   TRUE
 })
 
@@ -45,6 +51,9 @@ setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
   }
   rows <- res@state$buffer$take(n)
   res@state$fetched <- res@state$fetched + nrow(rows)
+  if (res@state$buffer$done()) {
+    xql_result_forget(res)
+  }
   rows
 })
 
