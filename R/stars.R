@@ -195,10 +195,15 @@ xql_find_axis <- function(ds, axes, which) {
   if (length(match)) match[[1L]] else NA_character_
 }
 
-# The CRS from a variable's attributes or, failing that, the dataset's. An
-# unparseable CRS string counts as no CRS.
+# The CRS from a variable's attributes, its CF grid-mapping variable, or the
+# dataset's attributes. An unparseable CRS string counts as no CRS.
 xql_dataset_crs <- function(ds, variable) {
   wkt <- xql_crs_wkt(ds[[variable]]$attrs)
+  mapping <- reticulate::py_to_r(ds[[variable]]$attrs$get("grid_mapping"))
+  if (is.null(wkt) && is.character(mapping) && length(mapping) == 1L &&
+      reticulate::py_to_r(ds$variables$`__contains__`(mapping))) {
+    wkt <- xql_crs_wkt(ds[[mapping]]$attrs)
+  }
   if (is.null(wkt)) wkt <- xql_crs_wkt(ds$attrs)
   if (is.null(wkt)) {
     return(sf::st_crs(NA))

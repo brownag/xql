@@ -235,6 +235,11 @@ test_that("the CRS survives raster axes not named x and y", {
   dataset <- as_xql_dataset(grid)
   expect_identical(reticulate::py_to_r(dataset$py$easting$attrs$get("axis")), "X")
   expect_identical(reticulate::py_to_r(dataset$py$northing$attrs$get("axis")), "Y")
+  # The CRS is a CF grid-mapping coordinate, not a global attribute.
+  variable <- names(grid)[[1L]]
+  expect_identical(reticulate::py_to_r(dataset$py[[variable]]$attrs$get("grid_mapping")), "spatial_ref")
+  expect_true(nzchar(reticulate::py_to_r(dataset$py$spatial_ref$attrs$get("crs_wkt"))))
+  expect_null(reticulate::py_to_r(dataset$py$attrs$get("crs_wkt")))
   back <- xql_dataset_to_stars(dataset$py)
   expect_true(sf::st_crs(back) == sf::st_crs(32610))
 })
