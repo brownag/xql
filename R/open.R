@@ -32,14 +32,21 @@ xql_open <- function(conn, path, name = NULL) {
     stop("`xql_open()` requires the dplyr package.", call. = FALSE)
   }
 
+  zarr_markers <- c(".zgroup", ".zarray", ".zmetadata", "zarr.json")
+  if (dir.exists(path) && !any(file.exists(file.path(path, zarr_markers)))) {
+    stop("`path` is a directory but not a Zarr store.", call. = FALSE)
+  }
+
   xarray <- reticulate::import("xarray", convert = FALSE)
   dataset <- if (dir.exists(path)) {
     xarray$open_zarr(path)
   } else {
     xarray$open_dataset(path)
   }
+  source <- dataset
   registered <- FALSE
-  on.exit(if (!registered) dataset$close())
+  on.exit(if (!registered) source$close())
+  dataset <- xql_fold_grid_mapping(dataset)
 
   df <- reticulate::import("xarray_sql.df", convert = FALSE)
   if (reticulate::py_len(df$group_vars_by_dims(dataset)) > 1L) {

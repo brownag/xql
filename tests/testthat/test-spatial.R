@@ -91,3 +91,23 @@ test_that("spatial filtering rejects invalid geometries and unsupported grids", 
     expect_error(xql_filter_spatial(multiple, "x", "y", polygon), "one numeric")
   })
 })
+
+test_that("polygon masks keep variable units and CRS", {
+  skip_if_no_xql()
+  skip_if_not_installed("sf")
+  skip_if_not_installed("stars")
+  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('y', 'x'), [[1.0, 2.0], [3.0, 4.0]], {'units': 'K', 'crs_wkt': 'EPSG:4326'})},
+    coords={'y': [10.0, 20.0], 'x': [100.0, 120.0]},
+  ))", convert = FALSE)
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "units_grid", dataset)
+  polygon <- sf::st_as_sfc("POLYGON ((90 5, 130 5, 90 25, 90 5))")
+
+  masked <- xql_filter_spatial(dplyr::tbl(conn, "units_grid"), "x", "y", polygon)
+  expect_s3_class(masked$v, "units")
+  expect_identical(as.character(units(masked$v)), "K")
+  expect_true(sf::st_crs(masked) == sf::st_crs(4326))
+  expect_equal(sum(is.na(as.vector(masked$v))), 1L)
+})

@@ -108,3 +108,120 @@ test_that("filtered chunked queries materialize with exact centers", {
     )
   })
 })
+
+test_that("CF metadata survives opening a NetCDF file and materializing stars", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  path <- tempfile(fileext = ".nc")
+  on.exit(unlink(path))
+  make <- reticulate::py_eval(r"(lambda wkt, path: (lambda xr, np, pd: xr.Dataset(
+    {
+      't2m': (('time', 'lat', 'lon'), np.arange(12.0).reshape(3, 2, 2),
+              {'units': 'K', 'grid_mapping': 'crs'}),
+      'crs': ((), 0, {'crs_wkt': wkt}),
+    },
+    coords={'time': pd.date_range('2020-01-01', periods=3),
+            'lat': [10.0, 20.0], 'lon': [100.0, 110.0]},
+  ).to_netcdf(path))(__import__('xarray'), __import__('numpy'), __import__('pandas')))",
+    convert = FALSE
+  )
+  make(sf::st_crs(4326)$wkt, path)
+
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn), add = TRUE, after = FALSE)
+  cube <- xql_open(conn, path, name = "cf") |>
+    dplyr::filter(lon > 100) |>
+    xql_as_stars()
+
+  expect_true(sf::st_crs(cube) == sf::st_crs(4326))
+  expect_s3_class(cube$t2m, "units")
+  expect_identical(as.character(units(cube$t2m)), "K")
+  time <- stars::st_get_dimension_values(cube, "time", center = TRUE)
+  expect_s3_class(time, "POSIXct")
+  expect_equal(format(time, tz = "UTC"), c("2020-01-01", "2020-01-02", "2020-01-03"))
+  expect_identical(attr(stars::st_dimensions(cube), "raster")$dimensions, c("lon", "lat"))
+})
+
+test_that("cftime axes convert on standard calendars and reject others", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  make <- reticulate::py_eval(r"(lambda calendar: __import__('xarray').Dataset(
+    {'v': (('time',), [1.0, 2.0])},
+    coords={'time': __import__('xarray').date_range(
+      '2000-01-01', periods=2, calendar=calendar, use_cftime=True)},
+  ))", convert = FALSE)
+
+  cube <- xql_dataset_to_stars(make("standard"))
+  expect_equal(
+    format(stars::st_get_dimension_values(cube, "time", center = TRUE), tz = "UTC"),
+    c("2000-01-01", "2000-01-02")
+  )
+  expect_error(xql_dataset_to_stars(make("noleap")), "`noleap` calendar")
+})
+
+test_that("review edge cases: argument-like names, bad CRS, fractional cftime, duplicate axes", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  xr <- reticulate::import("xarray", convert = FALSE)
+
+  named <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('cell_midpoints', 'point'), [[1.0, 2.0], [3.0, 4.0]])},
+    coords={'cell_midpoints': [1.0, 2.0], 'point': [5.0, 6.0]},
+  ))", convert = FALSE)
+  cube <- xql_dataset_to_stars(named)
+  expect_identical(names(stars::st_dimensions(cube)), c("cell_midpoints", "point"))
+
+  bad_crs <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('y', 'x'), [[1.0, 2.0]], {'crs_wkt': 'not a crs'})},
+    coords={'y': [1.0], 'x': [1.0, 2.0]},
+  ))", convert = FALSE)
+  expect_true(is.na(sf::st_crs(xql_dataset_to_stars(bad_crs))))
+
+  fractional <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('time',), [1.0, 2.0])},
+    coords={'time': [__import__('cftime').DatetimeGregorian(2000, 1, 1, 0, 0, 0, 100000),
+                     __import__('cftime').DatetimeGregorian(2000, 1, 1, 0, 0, 0, 200000)]},
+  ))", convert = FALSE)
+  time <- stars::st_get_dimension_values(xql_dataset_to_stars(fractional), "time", center = TRUE)
+  expect_equal(as.numeric(time) - as.numeric(as.POSIXct("2000-01-01", tz = "UTC")), c(0.1, 0.2), tolerance = 1e-5)
+
+  duplicate <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('y', 'x'), [[1.0, 2.0]])},
+    coords={'y': ('y', [1.0], {'axis': 'X'}), 'x': [1.0, 2.0]},
+  ))", convert = FALSE)
+  expect_error(xql_dataset_to_stars(duplicate), "numeric rectilinear grid")
+})
+
+test_that("a dimensioned grid_mapping variable is kept", {
+  skip_if_no_xql()
+  dataset <- reticulate::py_eval(r"(__import__('xarray').Dataset(
+    {'v': (('i',), [1.0, 2.0], {'grid_mapping': 'crs'}), 'crs': (('i',), [7.0, 8.0])},
+    coords={'i': [1, 2]},
+  ))", convert = FALSE)
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "dimmed", dataset)
+  result <- dplyr::collect(dplyr::arrange(dplyr::tbl(conn, "dimmed"), i))
+  expect_equal(result$crs, c(7, 8))
+})
+
+test_that("standard-calendar cftime axes keep Julian dates before 1582", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  make <- reticulate::py_eval(r"(lambda dates: __import__('xarray').Dataset(
+    {'v': (('time',), [float(i) for i in range(len(dates))])},
+    coords={'time': [__import__('cftime').DatetimeGregorian(*d) for d in dates]},
+  ))", convert = FALSE)
+  day <- 86400
+
+  # Julian 1582-10-04 is followed directly by Gregorian 1582-10-15.
+  changeover <- make(list(c(1582L, 10L, 4L), c(1582L, 10L, 15L)))
+  time <- stars::st_get_dimension_values(xql_dataset_to_stars(changeover), "time", center = TRUE)
+  expect_equal(diff(as.numeric(time)), day)
+
+  # 1500 is a Julian leap year, so 02-29 exists and is one day after 02-28.
+  leap <- make(list(c(1500L, 2L, 28L), c(1500L, 2L, 29L), c(1500L, 3L, 1L)))
+  time <- stars::st_get_dimension_values(xql_dataset_to_stars(leap), "time", center = TRUE)
+  expect_false(anyNA(time))
+  expect_equal(diff(as.numeric(time)), c(day, day))
+})
