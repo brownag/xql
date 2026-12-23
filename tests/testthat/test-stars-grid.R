@@ -235,45 +235,29 @@ test_that("the CRS survives raster axes not named x and y", {
   dataset <- as_xql_dataset(grid)
   expect_identical(reticulate::py_to_r(dataset$py$easting$attrs$get("axis")), "X")
   expect_identical(reticulate::py_to_r(dataset$py$northing$attrs$get("axis")), "Y")
-  # The CRS is a CF grid-mapping coordinate, not a global attribute.
-  variable <- names(grid)[[1L]]
-  expect_identical(reticulate::py_to_r(dataset$py[[variable]]$attrs$get("grid_mapping")), "spatial_ref")
-  expect_true(nzchar(reticulate::py_to_r(dataset$py$spatial_ref$attrs$get("crs_wkt"))))
-  expect_null(reticulate::py_to_r(dataset$py$attrs$get("crs_wkt")))
   back <- xql_dataset_to_stars(dataset$py)
   expect_true(sf::st_crs(back) == sf::st_crs(32610))
-  # Registration folds the grid-mapping coordinate into the variable.
-  conn <- xql_connect()
-  on.exit(DBI::dbDisconnect(conn))
-  xql_register(conn, "eastnorth", dataset)
-  expect_false("spatial_ref" %in% DBI::dbListFields(conn, "eastnorth"))
-  registered <- xql_as_stars(dplyr::tbl(conn, "eastnorth"))
-  expect_true(sf::st_crs(registered) == sf::st_crs(32610))
 })
 
-test_that("the grid-mapping name avoids existing variables and dimensions", {
+test_that("a renamed or aggregated column of a stars grid keeps its CRS", {
   skip_if_no_xql()
   skip_if_not_installed("stars")
   grid <- stars::st_as_stars(matrix(as.numeric(1:4), 2))
-  names(grid) <- "spatial_ref"
-  grid$spatial_ref_1 <- grid$spatial_ref * 10
+  grid <- stars::st_set_dimensions(grid, names = c("x", "y"))
+  names(grid) <- "v"
   sf::st_crs(grid) <- 32610
-  dataset <- as_xql_dataset(grid)
-  expect_identical(
-    reticulate::py_to_r(dataset$py$spatial_ref$attrs$get("grid_mapping")), "spatial_ref_2"
-  )
   conn <- xql_connect()
   on.exit(DBI::dbDisconnect(conn))
-  xql_register(conn, "named", dataset)
-  rows <- DBI::dbGetQuery(conn, "SELECT * FROM named")
-  expect_setequal(rows$spatial_ref, 1:4)
-  expect_equal(rows$spatial_ref_1, rows$spatial_ref * 10)
-
-  # A dimension can hold the name too.
-  grid <- stars::st_set_dimensions(grid["spatial_ref_1"], names = c("spatial_ref", "y"))
-  back <- xql_dataset_to_stars(as_xql_dataset(grid)$py)
-  expect_identical(names(dim(back)), c("spatial_ref", "y"))
-  expect_true(sf::st_crs(back) == sf::st_crs(32610))
+  xql_register(conn, "grid", grid)
+  table <- dplyr::tbl(conn, "grid")
+  polygon <- sf::st_as_sfc("POLYGON ((0 0, 2 0, 0 2, 0 0))", crs = 4326)
+  for (query in list(
+    table, dplyr::transmute(table, x, y, dbl = v * 2),
+    dplyr::summarise(dplyr::group_by(table, y, x), m = mean(v, na.rm = TRUE), .groups = "drop")
+  )) {
+    expect_true(sf::st_crs(xql_as_stars(query)) == sf::st_crs(32610))
+    expect_error(xql_filter_spatial(query, "x", "y", polygon), "different CRSs")
+  }
 })
 
 test_that("stars grids round-trip units and CRS through as_xql_dataset()", {

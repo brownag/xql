@@ -310,24 +310,12 @@ as_xql_dataset.stars <- function(x, ...) {
     var_names <- paste0("v", seq_along(vars))
     names(vars) <- var_names
   }
-  # Carry units as CF attributes so xql_as_stars() restores them.
+  # Carry units and the CRS as CF attributes so xql_as_stars() restores them.
   var_units <- lapply(vars, xql_unit_label)
   vars <- lapply(vars, xql_drop_units)
-  dataset <- build_xql_dataset(vars, coords = coords, dims = dims)
-  # Store the CRS as a CF grid-mapping coordinate that every variable names.
   crs <- sf::st_crs(x)
-  if (!is.na(crs)) {
-    xr <- reticulate::import("xarray", convert = FALSE)
-    mapping <- xr$DataArray(0L, attrs = reticulate::dict(crs_wkt = crs$wkt))
-    # Use a suffixed name if a variable or dimension is already `spatial_ref`.
-    mapping_name <- utils::tail(make.unique(c(dims, var_names, "spatial_ref"), sep = "_"), 1L)
-    dataset <- new_xql_dataset(
-      dataset$py$assign_coords(r_list_to_py_dict(stats::setNames(list(mapping), mapping_name)))
-    )
-    for (name in var_names) {
-      dataset$py[[name]]$attrs$update(reticulate::dict(grid_mapping = mapping_name))
-    }
-  }
+  attrs <- if (is.na(crs)) NULL else list(crs_wkt = crs$wkt)
+  dataset <- build_xql_dataset(vars, coords = coords, dims = dims, attrs = attrs)
   # Mark the raster axes so the CRS still applies when they are not named x/y.
   raster <- attr(stars::st_dimensions(x), "raster")$dimensions
   for (i in seq_along(raster)) {

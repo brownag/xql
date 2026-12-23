@@ -80,10 +80,8 @@ xql_dataset_to_stars <- function(ds) {
     stop(unsupported, call. = FALSE)
   }
 
-  raster_axes <- c(xql_find_axis(ds, axes, "X"), xql_find_axis(ds, axes, "Y"))
-  if (anyNA(raster_axes)) {
-    raster_axes <- rep(NA_character_, 2)
-  } else if (raster_axes[[1L]] == raster_axes[[2L]]) {
+  raster_axes <- xql_raster_axes(ds, axes)
+  if (!anyNA(raster_axes) && raster_axes[[1L]] == raster_axes[[2L]]) {
     stop(unsupported, call. = FALSE)
   }
   # stars keeps one refsys per dimension, so x/y units come from the CRS; every
@@ -195,15 +193,16 @@ xql_find_axis <- function(ds, axes, which) {
   if (length(match)) match[[1L]] else NA_character_
 }
 
-# The CRS from a variable's attributes, its CF grid-mapping variable, or the
-# dataset's attributes. An unparseable CRS string counts as no CRS.
+# The x and y axes among `axes`, or two NAs unless both are found.
+xql_raster_axes <- function(ds, axes) {
+  found <- c(xql_find_axis(ds, axes, "X"), xql_find_axis(ds, axes, "Y"))
+  if (anyNA(found)) c(NA_character_, NA_character_) else found
+}
+
+# The CRS from a variable's or the dataset's attributes. An unparseable CRS
+# string counts as no CRS.
 xql_dataset_crs <- function(ds, variable) {
   wkt <- xql_crs_wkt(ds[[variable]]$attrs)
-  mapping <- reticulate::py_to_r(ds[[variable]]$attrs$get("grid_mapping"))
-  if (is.null(wkt) && is.character(mapping) && length(mapping) == 1L &&
-      reticulate::py_to_r(ds$variables$`__contains__`(mapping))) {
-    wkt <- xql_crs_wkt(ds[[mapping]]$attrs)
-  }
   if (is.null(wkt)) wkt <- xql_crs_wkt(ds$attrs)
   if (is.null(wkt)) {
     return(sf::st_crs(NA))
@@ -220,7 +219,7 @@ xql_grid_crs <- function(ds) {
     return(sf::st_crs(NA))
   }
   axes <- as.character(reticulate::py_to_r(ds[[variables[[1L]]]]$dims))
-  raster_axes <- c(xql_find_axis(ds, axes, "X"), xql_find_axis(ds, axes, "Y"))
+  raster_axes <- xql_raster_axes(ds, axes)
   if (anyNA(raster_axes) || raster_axes[[1L]] == raster_axes[[2L]]) {
     return(sf::st_crs(NA))
   }

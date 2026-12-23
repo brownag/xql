@@ -10,11 +10,15 @@ Initial release.
 - Bounded zero-copy Arrow streaming with `nanoarrow`/`arrow` in the native
   result schema (requesting a different schema reads the full result before
   casting) and incremental result retrieval with `dbFetch()`. Nanosecond
-  timestamp and duration columns, including those nested in struct and list
-  columns, convert to `POSIXct` and `difftime` at microsecond precision, with
-  a warning only when sub-microsecond data is truncated. `options(xql.timestamp = "nanotime")`,
-  read when a query is sent, returns exact `nanotime` and `nanoduration`
-  values instead.
+  timestamps, including those nested in structs, lists, and maps, convert to
+  `POSIXct` at microsecond precision, with a warning only when sub-microsecond
+  data is truncated; durations convert to `difftime`.
+  `options(xql.timestamp = "nanotime")`, read when a query is sent, returns
+  exact `nanotime` and `nanoduration` values instead. Nanosecond values in dictionary
+  columns are not converted.
+  The fields of a null struct are missing values. After a query fails partway or
+  a fetch is interrupted, a fetch that needs more rows fails too rather than
+  return a partial result as complete.
 - DBI metadata methods: `dbListTables()`, `dbExistsTable()`, `dbGetInfo()`,
   `dbGetStatement()`, `dbGetRowCount()`, and `dbColumnInfo()`.
   They error on a cleared result. `dbDisconnect()` releases results left open.
@@ -23,8 +27,8 @@ Initial release.
   dimensions such as depth, `datetime64` and standard-calendar `cftime` time
   axes, and the CRS from a `grid_mapping` variable. Files with a CF
   `grid_mapping` variable open with `xql_open()`. `as_xql_dataset()` on a
-  `stars` object writes units back as CF attributes and the CRS as a CF
-  `spatial_ref` grid-mapping coordinate.
+  `stars` object writes units back as CF attributes and the CRS as a global
+  `crs_wkt` attribute (not a CF `grid_mapping` variable).
 - Native-coordinate bbox, longitude-seam, and planar polygon spatial filtering
   with `xql_filter_bbox()`, `xql_filter_longitude_bbox()`, and
   `xql_filter_spatial()`. `xql_filter_spatial()` rejects a polygon whose CRS
