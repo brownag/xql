@@ -6,3 +6,8 @@ skip_if_no_xql <- function() {
   reticulate::import("xarray_sql")
   invisible(NULL)
 }
+
+# Convert a PyArrow table as dbFetch() converts a query's rows.
+fetch_table <- function(table) {
+  xql_arrow_buffer(table, xql_timestamp_nanotime())$take()
+}

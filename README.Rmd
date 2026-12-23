@@ -161,10 +161,11 @@ table = "i")` to be exact.
 | `nanoarrow::as_nanoarrow_array_stream(query)` | a streaming Arrow reader |
 | `xql_as_stars(query)` | a `stars` grid |
 
-R data frames hold times as doubles, so nanosecond timestamps and durations
-arrive at microsecond precision, with a warning if that drops data. Set
-`options(xql.timestamp = "nanotime")` to get exact `nanotime` values; this
-needs the `nanotime` package. The option is read when a query is sent. Arrow outputs always keep nanoseconds.
+R data frames hold times as doubles, so nanosecond timestamps arrive at
+microsecond precision, with a warning if that drops data. Set
+`options(xql.timestamp = "nanotime")` to get exact `nanotime` timestamps and
+`nanoduration` durations; this needs the `nanotime` package. The option is
+read when a query is sent. Arrow outputs always keep nanoseconds.
 
 `xql_as_stars()` supports one numeric variable on a regular (rectilinear)
 grid. It keeps the axis order and cell centers, the variable's `units`, time

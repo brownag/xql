@@ -5,11 +5,12 @@ setMethod("dbSendQuery", c("xql_connection", "character"),
           function(conn, statement, ...) {
   state <- new.env(parent = emptyenv())
   state$statement <- statement
+  # The time representation is fixed when the query is sent. Check the option
+  # first: sending can already run the statement.
+  state$use_nanotime <- xql_timestamp_nanotime()
   state$query <- xql_context_sql(conn, statement)
   state$fetched <- 0
-  # The time representation is fixed when the query is sent.
-  state$use_nanotime <- xql_timestamp_nanotime()
-  state$warned <- FALSE
+  state$interrupted <- FALSE
   state$buffer <- xql_arrow_buffer(state$query, state$use_nanotime)
   conn@state$next_result <- conn@state$next_result + 1L
   state$id <- as.character(conn@state$next_result)
@@ -54,27 +55,26 @@ xql_result_check <- function(res) {
 
 setMethod("dbHasCompleted", "xql_result", function(res, ...) {
   xql_result_check(res)
-  res@state$buffer$done()
+  !res@state$interrupted && res@state$buffer$done()
 })
 
 setMethod("dbFetch", "xql_result", function(res, n = -1, ...) {
   xql_result_check(res)
-  buffer <- res@state$buffer
-  rows <- buffer$take(n)
-  if (!res@state$warned && buffer$lost()) {
-    res@state$warned <- TRUE
-    # If a handler or options(warn = 2) turns the warning into an exit, put
-    # the rows back so the next fetch returns them.
-    delivered <- FALSE
-    on.exit(if (!delivered) buffer$unread(rows), add = TRUE)
-    xql_warn_truncated()
-    delivered <- TRUE
+  if (res@state$interrupted) {
+    stop("The fetch was interrupted; send the query again.", call. = FALSE)
   }
-  res@state$fetched <- res@state$fetched + nrow(rows)
-  if (res@state$buffer$done()) {
-    xql_result_forget(res)
-  }
-  rows
+  # An interrupt can land while rows are moving between the stream, the buffer,
+  # and the caller, so do not let a later fetch complete without them.
+  withCallingHandlers({
+    rows <- res@state$buffer$take(n)
+    # A warning handler can clear the result during the fetch.
+    xql_result_check(res)
+    res@state$fetched <- res@state$fetched + nrow(rows)
+    if (res@state$buffer$done()) {
+      xql_result_forget(res)
+    }
+    rows
+  }, interrupt = function(e) res@state$interrupted <- TRUE)
 })
 
 setMethod("dbGetStatement", "xql_result", function(res, ...) {
@@ -89,8 +89,7 @@ setMethod("dbGetRowCount", "xql_result", function(res, ...) {
 
 setMethod("dbColumnInfo", "xql_result", function(res, ...) {
   xql_result_check(res)
-  ptype <- xql_table_to_data_frame(res@state$query$schema()$empty_table(),
-                                   res@state$use_nanotime)
+  ptype <- xql_empty_data_frame(res@state$query$schema()$empty_table(), res@state$use_nanotime)
   data.frame(
     name = names(ptype),
     type = vapply(ptype, function(col) class(col)[[1L]], ""),
@@ -109,47 +108,63 @@ setMethod("dbGetInfo", "xql_result", function(dbObj, ...) {
 })
 
 xql_arrow_buffer <- function(query, use_nanotime) {
-  stream <- NULL
-  close_stream <- function() {
-    if (!is.null(stream)) {
-      nanoarrow::nanoarrow_pointer_release(stream)
-      stream <<- NULL
-    }
-  }
-  convert <- NULL
-  lost <- function() FALSE
+  r <- NULL
+  warned <- FALSE
+  batch <- NULL
+  failed <- NULL
   pull <- function() {
-    if (is.null(stream)) {
-      r <- xql_r_stream(query, use_nanotime)
-      stream <<- r$stream
-      convert <<- r$convert
-      lost <<- r$lost
+    if (!is.null(failed)) {
+      stop(failed)
     }
-    xql_pull_batch(stream, convert)
+    if (is.null(r)) {
+      r <<- xql_r_stream(query, use_nanotime)
+    }
+    if (is.null(batch)) {
+      # A stream cannot resume after a failure: it would skip rows or end early,
+      # and the partial result would look complete. Every later pull fails too.
+      batch <<- tryCatch(r$stream$get_next(), error = function(e) {
+        failed <<- e
+        stop(e)
+      })
+    }
+    if (is.null(batch)) {
+      return(NULL)
+    }
+    # Keep the batch until it converts, in case a conversion warning exits. A
+    # handler for that warning can itself fetch and so convert this batch first.
+    current <- batch
+    rows <- r$convert(current)
+    if (!identical(batch, current)) {
+      return(rows[0L, , drop = FALSE])
+    }
+    batch <<- NULL
+    rows
   }
-  empty <- function() {
-    xql_table_to_data_frame(query$schema()$empty_table(), use_nanotime)
-  }
-  buffer <- xql_fetch_buffer(pull = pull, empty = empty, close = close_stream)
-  buffer$lost <- function() lost()
-  buffer
+  xql_fetch_buffer(
+    pull = pull,
+    empty = function() {
+      xql_empty_data_frame(query$schema()$empty_table(), use_nanotime)
+    },
+    close = function() {
+      batch <<- NULL
+      if (!is.null(r)) {
+        nanoarrow::nanoarrow_pointer_release(r$stream)
+      }
+    },
+    # Warn once per result, even if the warning is turned into an error.
+    check = function() {
+      if (!warned && !is.null(r) && r$truncated()) {
+        warned <<- TRUE
+        warning("Sub-microsecond timestamp precision was truncated; set ",
+                "`options(xql.timestamp = \"nanotime\")` to keep it.", call. = FALSE)
+      }
+    }
+  )
 }
 
-xql_pull_batch <- function(stream, convert) {
-  batch <- stream$get_next()
-  if (is.null(batch)) {
-    return(NULL)
-  }
-  convert(batch)
-}
-
-xql_table_to_data_frame <- function(table, use_nanotime = xql_timestamp_nanotime()) {
+# The columns an empty table has as a data frame.
+xql_empty_data_frame <- function(table, use_nanotime) {
   r <- xql_r_stream(table, use_nanotime)
   on.exit(nanoarrow::nanoarrow_pointer_release(r$stream))
-  rows <- r$convert(r$stream)
-  if (r$lost()) {
-    xql_warn_truncated()
-  }
-  rownames(rows) <- NULL
-  rows
+  r$convert(r$stream)
 }

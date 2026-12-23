@@ -13,75 +13,113 @@ xql_export_stream <- function(reader) {
   stream
 }
 
-# R data frames cannot hold nanoseconds: POSIXct and difftime are doubles. For
-# R output, nanosecond timestamp and duration columns, nested ones included,
-# are cast in PyArrow either to microseconds or, for nanotime output, to int64
-# counts. A microsecond cast that drops sub-microsecond parts is recorded, so
-# the caller can warn. Struct and list nesting is followed. `kinds` mirrors the schema
-# with "timestamp" or "duration" at each cast column ("[]" marks list items).
+# POSIXct cannot hold nanoseconds: it counts seconds in a double. For R output,
+# PyArrow casts nanosecond timestamps, nested ones included, to microseconds and
+# records whether that dropped anything, so the caller can warn. Nanosecond
+# durations become seconds in a double: nanoarrow would warn about long ones,
+# even whole days. For nanotime output, both become int64 counts instead.
+#
+# `kinds` mirrors the columns: "timestamp", "duration" or "seconds" where R has
+# to restore a class, a tuple by field position for a struct, a dict for list
+# items, or None.
 xql_r_cast_code <- "
 import pyarrow as pa
+import pyarrow.compute as pc
+
+def _is_list(t):
+    return pa.types.is_list(t) or pa.types.is_large_list(t)
+
+def _plain(t):
+    # Maps and fixed-size lists reach R as lists, and nulls as logical NA. PyArrow
+    # corrupts a nested null type that it casts to itself, so none may remain.
+    if pa.types.is_null(t):
+        return pa.bool_()
+    if pa.types.is_map(t):
+        t = pa.list_(pa.struct([t.key_field, t.item_field]))
+    if pa.types.is_fixed_size_list(t):
+        t = pa.list_(t.value_field)
+    if pa.types.is_struct(t):
+        return pa.struct([f.with_type(_plain(f.type)) for f in t])
+    if _is_list(t):
+        make = pa.list_ if pa.types.is_list(t) else pa.large_list
+        return make(t.value_field.with_type(_plain(t.value_type)))
+    return t
 
 def _map(t, int64):
-    if (pa.types.is_timestamp(t) or pa.types.is_duration(t)) and t.unit == 'ns':
-        kind = 'timestamp' if pa.types.is_timestamp(t) else 'duration'
-        if int64:
-            return pa.int64(), kind
-        return (pa.timestamp('us', t.tz) if kind == 'timestamp' else pa.duration('us')), kind
+    if pa.types.is_timestamp(t) and t.unit == 'ns':
+        return (pa.int64(), 'timestamp') if int64 else (pa.timestamp('us', t.tz), None)
+    if pa.types.is_duration(t) and t.unit == 'ns':
+        return (pa.int64(), 'duration') if int64 else (pa.float64(), 'seconds')
     if pa.types.is_struct(t):
         fields, kinds = _fields(list(t), int64)
-        return pa.struct(fields), kinds
-    if pa.types.is_list(t) or pa.types.is_large_list(t):
+        # _rebuild() can put nulls in any field.
+        return pa.struct([f.with_nullable(True) for f in fields]), kinds
+    if _is_list(t):
         value, kind = _map(t.value_type, int64)
         make = pa.list_ if pa.types.is_list(t) else pa.large_list
-        return make(t.value_field.with_type(value)), (None if kind is None else {'[]': kind})
+        return make(t.value_field.with_type(value)), (None if kind is None else {'item': kind})
     return t, None
 
 def _fields(fields, int64):
-    out, kinds = [], {}
-    for f in fields:
-        t, kind = _map(f.type, int64)
-        out.append(f.with_type(t))
-        if kind is not None:
-            kinds[f.name] = kind
-    return out, (kinds or None)
+    mapped = [_map(f.type, int64) for f in fields]
+    kinds = tuple(kind for _, kind in mapped)
+    return ([f.with_type(t) for f, (t, _) in zip(fields, mapped)],
+            None if all(kind is None for kind in kinds) else kinds)
+
+def _rebuild(array, int64):
+    # A data frame column cannot be null itself, and nanoarrow would show the
+    # values stored under a null struct, so make its fields null instead. This
+    # also drops values stored under null lists.
+    t = array.type
+    if pa.types.is_struct(t) and t.num_fields:
+        children = [_rebuild(child, int64) for child in array.flatten()]
+        fields = [f.with_type(c.type).with_nullable(True) for f, c in zip(t, children)]
+        return pa.StructArray.from_arrays(children, fields=fields, mask=array.is_null())
+    if not int64 and pa.types.is_duration(t) and t.unit == 'ns':
+        return pc.divide(array.cast(pa.int64()).cast(pa.float64(), safe=False), 1e9)
+    if not _is_list(t):
+        return array
+    values = _rebuild(array.flatten(), int64)
+    large = pa.types.is_large_list(t)
+    offset = pa.int64() if large else pa.int32()
+    sizes = pc.fill_null(pc.list_value_length(array), 0)
+    offsets = pa.concat_arrays([pa.array([0], offset), pc.cumulative_sum(sizes).cast(offset)])
+    item = t.value_field.with_type(values.type)
+    return (pa.LargeListArray if large else pa.ListArray).from_arrays(
+        offsets, values, type=pa.large_list(item) if large else pa.list_(item),
+        mask=array.is_null())
 
 def r_reader(reader, int64):
     source = reader.schema
-    fields, kinds = _fields(list(source), int64)
+    plain = [f.with_type(_plain(f.type)) for f in source]
+    fields, kinds = _fields(plain, int64)
     target = pa.schema(fields, metadata=source.metadata)
-    state = {'lost': False}
-    if target.equals(source):
+    state = {'truncated': False}
+    if target.equals(source) and not any(pa.types.is_nested(f.type) for f in source):
         return reader, kinds, state
     def batches():
         for batch in reader:
-            if int64:
-                yield batch.cast(target)
-                continue
-            # The unsafe cast raises any real error; once it succeeds, the
-            # safe cast can fail only on dropped sub-microsecond parts.
-            out = batch.cast(target, safe=False)
-            if not state['lost']:
-                try:
-                    batch.cast(target)
-                except pa.ArrowInvalid:
-                    state['lost'] = True
-            yield out
+            columns = [
+                _rebuild(c if c.type.equals(f.type) else c.cast(f.type), int64)
+                for c, f in zip(batch.columns, plain)
+            ]
+            # Without hidden values, a safe cast that fails where the unsafe one
+            # succeeds can only have dropped sub-microsecond parts.
+            try:
+                columns = [c.cast(f.type) for c, f in zip(columns, target)]
+            except pa.ArrowInvalid:
+                columns = [c.cast(f.type, safe=False) for c, f in zip(columns, target)]
+                state['truncated'] = True
+            yield pa.RecordBatch.from_arrays(columns, schema=target)
     return pa.RecordBatchReader.from_batches(target, batches()), kinds, state
 "
 
-xql_r_cast <- local({
-  module <- NULL
-  function() {
-    if (is.null(module)) {
-      builtins <- reticulate::import_builtins(convert = FALSE)
-      namespace <- reticulate::dict(convert = FALSE)
-      builtins$exec(xql_r_cast_code, namespace)
-      module <<- namespace
-    }
-    module
-  }
-})
+xql_r_reader <- function(reader, use_nanotime) {
+  builtins <- reticulate::import_builtins(convert = FALSE)
+  namespace <- reticulate::dict(convert = FALSE)
+  builtins$exec(xql_r_cast_code, namespace)
+  reticulate::py_get_item(namespace, "r_reader")(reader, use_nanotime)
+}
 
 xql_timestamp_nanotime <- function() {
   mode <- getOption("xql.timestamp", "POSIXct")
@@ -95,21 +133,25 @@ xql_timestamp_nanotime <- function() {
   mode == "nanotime"
 }
 
-# Replace the leaves named in `kinds` using `leaf(value, kind)`, walking data
-# frame columns for structs and list elements for lists.
-xql_map_kinds <- function(x, kinds, leaf) {
+# Restore the classes marked in `kinds`, walking data frame columns for structs
+# and list elements for lists.
+xql_restore_times <- function(x, kinds) {
   if (is.null(x)) {
     # A missing list element stays missing.
     return(x)
   }
   if (is.character(kinds)) {
-    return(leaf(x, kinds))
+    return(switch(kinds,
+      timestamp = nanotime::nanotime(x),
+      duration = nanotime::as.nanoduration(x),
+      seconds = as.difftime(x, units = "secs")
+    ))
   }
-  if (!is.null(kinds[["[]"]])) {
-    return(lapply(x, xql_map_kinds, kinds[["[]"]], leaf))
+  if (!is.null(names(kinds))) {
+    return(lapply(x, xql_restore_times, kinds$item))
   }
-  for (name in names(kinds)) {
-    x[[name]] <- xql_map_kinds(x[[name]], kinds[[name]], leaf)
+  for (i in which(!vapply(kinds, is.null, NA))) {
+    x[[i]] <- xql_restore_times(x[[i]], kinds[[i]])
   }
   x
 }
@@ -120,23 +162,23 @@ xql_int64_ptype <- function(ptype, kinds) {
   if (is.character(kinds)) {
     return(bit64::integer64())
   }
-  if (!is.null(kinds[["[]"]])) {
-    attr(ptype, "ptype") <- xql_int64_ptype(attr(ptype, "ptype"), kinds[["[]"]])
+  if (!is.null(names(kinds))) {
+    attr(ptype, "ptype") <- xql_int64_ptype(attr(ptype, "ptype"), kinds$item)
     return(ptype)
   }
-  for (name in names(kinds)) {
-    ptype[[name]] <- xql_int64_ptype(ptype[[name]], kinds[[name]])
+  for (i in which(!vapply(kinds, is.null, NA))) {
+    ptype[[i]] <- xql_int64_ptype(ptype[[i]], kinds[[i]])
   }
   ptype
 }
 
 # R-convertible batches: `convert(x)` turns a batch or the whole stream into a
-# data frame, and `lost()` reports whether sub-microsecond precision was
+# data frame, and `truncated()` reports whether sub-microsecond precision was
 # dropped so far. `use_nanotime` comes from xql_timestamp_nanotime().
 xql_r_stream <- function(producer, use_nanotime) {
   pyarrow <- reticulate::import("pyarrow", convert = FALSE)
   reader <- pyarrow$RecordBatchReader$from_stream(producer)
-  out <- reticulate::py_get_item(xql_r_cast(), "r_reader")(reader, use_nanotime)
+  out <- xql_r_reader(reader, use_nanotime)
   kinds <- reticulate::py_to_r(reticulate::py_get_item(out, 1L))
   state <- reticulate::py_get_item(out, 2L)
   stream <- xql_export_stream(reticulate::py_get_item(out, 0L))
@@ -152,20 +194,10 @@ xql_r_stream <- function(producer, use_nanotime) {
     } else {
       nanoarrow::convert_array(x, to = ptype)
     }
-    if (!is.null(ptype)) {
-      rows <- xql_map_kinds(rows, kinds, function(x, kind) {
-        if (kind == "timestamp") nanotime::nanotime(x) else nanotime::as.nanoduration(x)
-      })
-    }
-    rows
+    if (length(kinds)) xql_restore_times(rows, kinds) else rows
   }
-  lost <- function() reticulate::py_to_r(state$get("lost"))
-  list(stream = stream, convert = convert, lost = lost)
-}
-
-xql_warn_truncated <- function() {
-  warning("Sub-microsecond time precision was truncated; set ",
-          "`options(xql.timestamp = \"nanotime\")` to keep it.", call. = FALSE)
+  truncated <- function() reticulate::py_to_r(state$get("truncated"))
+  list(stream = stream, convert = convert, truncated = truncated)
 }
 
 xql_as_nanoarrow_array_stream <- function(query) {
