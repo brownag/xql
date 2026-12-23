@@ -251,6 +251,31 @@ test_that("the CRS survives raster axes not named x and y", {
   expect_true(sf::st_crs(registered) == sf::st_crs(32610))
 })
 
+test_that("the grid-mapping name avoids existing variables and dimensions", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  grid <- stars::st_as_stars(matrix(as.numeric(1:4), 2))
+  names(grid) <- "spatial_ref"
+  grid$spatial_ref_1 <- grid$spatial_ref * 10
+  sf::st_crs(grid) <- 32610
+  dataset <- as_xql_dataset(grid)
+  expect_identical(
+    reticulate::py_to_r(dataset$py$spatial_ref$attrs$get("grid_mapping")), "spatial_ref_2"
+  )
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "named", dataset)
+  rows <- DBI::dbGetQuery(conn, "SELECT * FROM named")
+  expect_setequal(rows$spatial_ref, 1:4)
+  expect_equal(rows$spatial_ref_1, rows$spatial_ref * 10)
+
+  # A dimension can hold the name too.
+  grid <- stars::st_set_dimensions(grid["spatial_ref_1"], names = c("spatial_ref", "y"))
+  back <- xql_dataset_to_stars(as_xql_dataset(grid)$py)
+  expect_identical(names(dim(back)), c("spatial_ref", "y"))
+  expect_true(sf::st_crs(back) == sf::st_crs(32610))
+})
+
 test_that("stars grids round-trip units and CRS through as_xql_dataset()", {
   skip_if_no_xql()
   skip_if_not_installed("stars")

@@ -319,9 +319,13 @@ as_xql_dataset.stars <- function(x, ...) {
   if (!is.na(crs)) {
     xr <- reticulate::import("xarray", convert = FALSE)
     mapping <- xr$DataArray(0L, attrs = reticulate::dict(crs_wkt = crs$wkt))
-    dataset <- new_xql_dataset(dataset$py$assign_coords(spatial_ref = mapping))
+    # Use a suffixed name if a variable or dimension is already `spatial_ref`.
+    mapping_name <- utils::tail(make.unique(c(dims, var_names, "spatial_ref"), sep = "_"), 1L)
+    dataset <- new_xql_dataset(
+      dataset$py$assign_coords(r_list_to_py_dict(stats::setNames(list(mapping), mapping_name)))
+    )
     for (name in var_names) {
-      dataset$py[[name]]$attrs$update(reticulate::dict(grid_mapping = "spatial_ref"))
+      dataset$py[[name]]$attrs$update(reticulate::dict(grid_mapping = mapping_name))
     }
   }
   # Mark the raster axes so the CRS still applies when they are not named x/y.
