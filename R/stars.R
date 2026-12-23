@@ -80,10 +80,8 @@ xql_dataset_to_stars <- function(ds) {
     stop(unsupported, call. = FALSE)
   }
 
-  raster_axes <- c(xql_find_axis(ds, axes, "X"), xql_find_axis(ds, axes, "Y"))
-  if (anyNA(raster_axes)) {
-    raster_axes <- rep(NA_character_, 2)
-  } else if (raster_axes[[1L]] == raster_axes[[2L]]) {
+  raster_axes <- xql_raster_axes(ds, axes)
+  if (!anyNA(raster_axes) && raster_axes[[1L]] == raster_axes[[2L]]) {
     stop(unsupported, call. = FALSE)
   }
   # stars keeps one refsys per dimension, so x/y units come from the CRS; every
@@ -120,12 +118,9 @@ xql_dataset_to_stars <- function(ds) {
 
   attrs <- ds[[variable]]$attrs
   grid[[variable]] <- xql_with_units(grid[[variable]], reticulate::py_to_r(attrs$get("units")))
-  wkt <- xql_crs_wkt(attrs)
-  if (is.null(wkt)) wkt <- xql_crs_wkt(ds$attrs)
-  if (!is.null(wkt) && !anyNA(raster_axes)) {
-    # An unparseable CRS string leaves the grid without a CRS.
-    crs <- tryCatch(sf::st_crs(wkt), error = function(e) NULL)
-    if (!is.null(crs) && !is.na(crs)) sf::st_crs(grid) <- crs
+  crs <- xql_dataset_crs(ds, variable)
+  if (!is.na(crs) && !anyNA(raster_axes)) {
+    sf::st_crs(grid) <- crs
   }
   grid
 }
@@ -196,6 +191,39 @@ xql_find_axis <- function(ds, axes, which) {
   }
   match <- axes[tolower(axes) %in% names]
   if (length(match)) match[[1L]] else NA_character_
+}
+
+# The x and y axes among `axes`, or two NAs unless both are found.
+xql_raster_axes <- function(ds, axes) {
+  found <- c(xql_find_axis(ds, axes, "X"), xql_find_axis(ds, axes, "Y"))
+  if (anyNA(found)) c(NA_character_, NA_character_) else found
+}
+
+# The CRS from a variable's or the dataset's attributes. An unparseable CRS
+# string counts as no CRS.
+xql_dataset_crs <- function(ds, variable) {
+  wkt <- xql_crs_wkt(ds[[variable]]$attrs)
+  if (is.null(wkt)) wkt <- xql_crs_wkt(ds$attrs)
+  if (is.null(wkt)) {
+    return(sf::st_crs(NA))
+  }
+  tryCatch(sf::st_crs(wkt), error = function(e) sf::st_crs(NA))
+}
+
+# The CRS xql_dataset_to_stars() would give `ds`: only a single-variable grid
+# whose x and y axes are both found carries one.
+xql_grid_crs <- function(ds) {
+  py <- reticulate::import_builtins(convert = FALSE)
+  variables <- reticulate::py_to_r(py$list(ds$data_vars))
+  if (length(variables) != 1L) {
+    return(sf::st_crs(NA))
+  }
+  axes <- as.character(reticulate::py_to_r(ds[[variables[[1L]]]]$dims))
+  raster_axes <- xql_raster_axes(ds, axes)
+  if (anyNA(raster_axes) || raster_axes[[1L]] == raster_axes[[2L]]) {
+    return(sf::st_crs(NA))
+  }
+  xql_dataset_crs(ds, variables[[1L]])
 }
 
 xql_crs_wkt <- function(attrs) {

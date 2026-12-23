@@ -148,6 +148,9 @@ batches. For queries that can stream, such as filters and projections
 without an `ORDER BY` or aggregate, the first batches may read only the
 chunks they need; fetching also reads one batch ahead. `DBI::dbListTables()`
 lists registered tables, and `DBI::dbExistsTable()` checks whether one exists.
+A name such as `"multi.i"` cannot tell a dotted table name in the default
+schema from table `i` in schema `multi`; use `DBI::Id(schema = "multi",
+table = "i")` to be exact.
 
 ### Get results in other forms
 
@@ -157,6 +160,15 @@ lists registered tables, and `DBI::dbExistsTable()` checks whether one exists.
 | `arrow::as_arrow_table(query)` | an Arrow table |
 | `nanoarrow::as_nanoarrow_array_stream(query)` | a streaming Arrow reader |
 | `xql_as_stars(query)` | a `stars` grid |
+
+R data frames hold times as doubles, so nanosecond timestamps arrive at
+microsecond precision, with a warning if that drops data. Before 1697 and after
+2242, doubles are about two microseconds apart, so times are rounded further
+without a warning. Set `options(xql.timestamp = "nanotime")` to get exact
+`nanotime` timestamps and `nanoduration` durations; this needs the `nanotime`
+package. The option is read when a query is sent. Dictionary-encoded columns
+ignore it: they always arrive as `POSIXct` or `difftime`, and truncated
+timestamps in them do not warn. Arrow outputs always keep nanoseconds.
 
 `xql_as_stars()` supports one numeric variable on a regular (rectilinear)
 grid. It keeps the axis order and cell centers, the variable's `units`, time

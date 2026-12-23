@@ -1,11 +1,18 @@
-# Stream-agnostic row buffer with lazy pulling, offset slicing, look-ahead
-# completion probing, and deferred probe-error recovery.
-xql_fetch_buffer <- function(pull, empty, close = function() NULL) {
+# Stream-agnostic row buffer with lazy pulling, offset slicing, and look-ahead
+# completion probing.
+#
+# Rows leave the buffer only in the last step of take(), so an error or an
+# escalated warning before that loses none. A pull that fails must fail again
+# when repeated. `check()` runs once the rows for a fetch are pulled and before
+# they are taken, and may warn.
+xql_fetch_buffer <- function(pull, empty, close = function() NULL,
+                             check = function() NULL) {
   done <- FALSE
   closed <- FALSE
   batches <- list()
   offset <- 0L
-  error <- NULL
+  available <- 0
+  taken <- 0
 
   close_once <- function() {
     if (!closed) {
@@ -19,13 +26,10 @@ xql_fetch_buffer <- function(pull, empty, close = function() NULL) {
     if (is.null(rows)) {
       close_once()
       done <<- TRUE
-      return(0L)
-    }
-    n_rows <- nrow(rows)
-    if (n_rows > 0L) {
+    } else if (nrow(rows) > 0L) {
       batches[[length(batches) + 1L]] <<- rows
+      available <<- available + nrow(rows)
     }
-    n_rows
   }
 
   take <- function(n = -1) {
@@ -38,62 +42,72 @@ xql_fetch_buffer <- function(pull, empty, close = function() NULL) {
     }
 
     limit <- if (n == -1) Inf else n
-    # Each batch is stored as soon as it is pulled, so an error in a later pull
-    # loses no rows.
-    have <- sum(vapply(batches, nrow, 0L)) - offset
-    if (!done && have < limit && !is.null(error)) {
-      # Report a failed probe from the previous fetch once, before pulling again.
-      pending <- error
-      error <<- NULL
-      stop(pending)
+    # A warning handler can itself fetch and so take the rows pulled here. Start
+    # over then, so that the rows returned are always checked and probed past.
+    repeat {
+      before <- taken
+      while (!done && available < limit) {
+        pull_batch()
+      }
+      check()
+      # Probe past any empty batches for one more row, so completion is known
+      # right after the last one. The next fetch meets a failure here again.
+      tryCatch(
+        while (!done && available <= limit) {
+          pull_batch()
+        },
+        error = function(e) NULL
+      )
+      if (taken == before) break
     }
-    while (!done && have < limit) {
-      have <- have + pull_batch()
-    }
-    if (length(batches) == 0L) {
+    if (available == 0) {
       return(empty())
     }
 
     # Slice only the returned rows; a partly read batch keeps an offset instead
     # of being copied.
     pieces <- list()
-    while (limit > 0 && length(batches)) {
-      batch <- batches[[1L]]
-      n_take <- min(limit, nrow(batch) - offset)
-      pieces[[length(pieces) + 1L]] <-
-        batch[offset + seq_len(n_take), , drop = FALSE]
-      limit <- limit - n_take
-      offset <<- offset + n_take
-      if (offset == nrow(batch)) {
-        batches[[1L]] <<- NULL
-        offset <<- 0L
-      }
+    left <- min(limit, available)
+    end <- offset
+    while (left > 0) {
+      i <- length(pieces) + 1L
+      start <- if (i == 1L) offset else 0L
+      n_take <- min(left, nrow(batches[[i]]) - start)
+      end <- start + n_take
+      pieces[[i]] <- batches[[i]][start + seq_len(n_take), , drop = FALSE]
+      left <- left - n_take
     }
-    rows <- if (length(pieces) == 1L) pieces[[1L]] else do.call(rbind, pieces)
+    rows <- if (length(pieces) == 1L) pieces[[1L]] else xql_bind_rows(pieces)
     rownames(rows) <- NULL
-    # Probe ahead past any empty batches so completion is known right after the
-    # last row. The rows above are already consumed, so a failed probe must not
-    # discard them.
-    tryCatch(
-      while (!done && length(batches) == 0L) {
-        pull_batch()
-      },
-      error = function(e) {
-        error <<- e
-      }
-    )
+
+    used_up <- end == nrow(batches[[length(pieces)]])
+    batches <<- batches[seq_along(batches) > length(pieces) - !used_up]
+    offset <<- if (used_up) 0L else end
+    available <<- available - nrow(rows)
+    taken <<- taken + 1
     rows
   }
 
   list(
     take = take,
-    done = function() isTRUE(done) && length(batches) == 0L,
+    done = function() done && available == 0,
     close = function() {
       close_once()
       batches <<- list()
       offset <<- 0L
-      error <<- NULL
+      available <<- 0
       done <<- TRUE
     }
   )
+}
+
+# rbind() for batches with the same columns, some of which may be data frames
+# (Arrow structs), whose row names rbind() cannot combine.
+xql_bind_rows <- function(pieces) {
+  out <- lapply(seq_along(pieces[[1L]]), function(i) {
+    parts <- lapply(pieces, function(piece) piece[[i]])
+    if (is.data.frame(parts[[1L]])) xql_bind_rows(parts) else do.call(c, parts)
+  })
+  structure(out, names = names(pieces[[1L]]), class = "data.frame",
+            row.names = .set_row_names(sum(vapply(pieces, nrow, 0L))))
 }

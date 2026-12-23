@@ -26,7 +26,7 @@ test_that("the returned DataFrame matches dbGetQuery on the rendered SQL", {
   conn <- query_fixture()
   on.exit(DBI::dbDisconnect(conn))
   query <- dplyr::arrange(dplyr::filter(dplyr::tbl(conn, "toy table"), v > 2), i)
-  rows <- xql_table_to_data_frame(xql_query_dataframe(query)$to_arrow_table())
+  rows <- fetch_table(xql_query_dataframe(query)$to_arrow_table())
   expect_gt(nrow(rows), 0L)
   expect_equal(rows, DBI::dbGetQuery(conn, xql_query_sql(query)))
 })

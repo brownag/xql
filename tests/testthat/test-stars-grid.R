@@ -239,6 +239,27 @@ test_that("the CRS survives raster axes not named x and y", {
   expect_true(sf::st_crs(back) == sf::st_crs(32610))
 })
 
+test_that("a renamed or aggregated column of a stars grid keeps its CRS", {
+  skip_if_no_xql()
+  skip_if_not_installed("stars")
+  grid <- stars::st_as_stars(matrix(as.numeric(1:4), 2))
+  grid <- stars::st_set_dimensions(grid, names = c("x", "y"))
+  names(grid) <- "v"
+  sf::st_crs(grid) <- 32610
+  conn <- xql_connect()
+  on.exit(DBI::dbDisconnect(conn))
+  xql_register(conn, "grid", grid)
+  table <- dplyr::tbl(conn, "grid")
+  polygon <- sf::st_as_sfc("POLYGON ((0 0, 2 0, 0 2, 0 0))", crs = 4326)
+  for (query in list(
+    table, dplyr::transmute(table, x, y, dbl = v * 2),
+    dplyr::summarise(dplyr::group_by(table, y, x), m = mean(v, na.rm = TRUE), .groups = "drop")
+  )) {
+    expect_true(sf::st_crs(xql_as_stars(query)) == sf::st_crs(32610))
+    expect_error(xql_filter_spatial(query, "x", "y", polygon), "different CRSs")
+  }
+})
+
 test_that("stars grids round-trip units and CRS through as_xql_dataset()", {
   skip_if_no_xql()
   skip_if_not_installed("stars")
